@@ -390,6 +390,7 @@ type TokenRequest struct {
 	RedirectUri  string
 	Code         string
 	CodeVerifier string
+	RefreshToken string
 }
 
 // CodeChallenge is the S256 code_challenge of the request's code_verifier (RFC 7636 §4.6), empty without one.
@@ -425,7 +426,7 @@ var (
 )
 
 func (o *Oidc) ValidateTokenRequest(req TokenRequest) error {
-	if req.GrantType != "authorization_code" {
+	if req.GrantType != "authorization_code" && req.GrantType != "refresh_token" {
 		return ErrUnsupportedGrantType
 	}
 
@@ -438,7 +439,7 @@ func (o *Oidc) ValidateTokenRequest(req TokenRequest) error {
 		return ErrInvalidClient
 	}
 
-	if !client.allowsRedirect(req.RedirectUri) {
+	if req.GrantType == "authorization_code" && !client.allowsRedirect(req.RedirectUri) {
 		return ErrInvalidGrant
 	}
 

@@ -27,6 +27,7 @@ type code struct {
 	clientID    string
 	redirectURI string
 	challenge   string
+	refreshFor  string
 }
 
 type CodeStore struct {
@@ -70,7 +71,8 @@ func (s *CodeStore) cleanUp() {
 }
 
 // Create stores the ID token under a new code bound to clientID, redirectURI and the PKCE challenge.
-func (s *CodeStore) Create(id_token, clientID, redirectURI, challenge string) string {
+// refreshFor is the user whose refresh token goes with the ID token at redemption, empty for none.
+func (s *CodeStore) Create(id_token, clientID, redirectURI, challenge, refreshFor string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -83,34 +85,48 @@ func (s *CodeStore) Create(id_token, clientID, redirectURI, challenge string) st
 		clientID:    clientID,
 		redirectURI: redirectURI,
 		challenge:   challenge,
+		refreshFor:  refreshFor,
 	}
 
 	return id
 }
 
+// DropRefresh keeps the pending codes of userID from getting a refresh token.
+func (s *CodeStore) DropRefresh(userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for id, c := range s.codes {
+		if c.refreshFor == userID {
+			c.refreshFor = ""
+			s.codes[id] = c
+		}
+	}
+}
+
 // Pop consumes the code even when the binding fails: single use per RFC 6749 §4.1.2.
 // It refuses an expired code, whether or not cleanUp has run since it expired.
-func (s *CodeStore) Pop(code, clientID, redirectURI, challenge string) (string, error) {
+func (s *CodeStore) Pop(code, clientID, redirectURI, challenge string) (id_token, refreshFor string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	session, ok := s.codes[code]
 	if !ok {
-		return "", ErrNotFound
+		return "", "", ErrNotFound
 	}
 
 	delete(s.codes, code)
 	if s.ttl != 0 && session.createdAt.Before(time.Now().Add(-s.ttl)) {
-		return "", ErrExpired
+		return "", "", ErrExpired
 	}
 	if session.clientID != clientID {
-		return "", ErrClientMismatch
+		return "", "", ErrClientMismatch
 	}
 	if session.redirectURI != redirectURI {
-		return "", ErrRedirectMismatch
+		return "", "", ErrRedirectMismatch
 	}
 	if session.challenge != challenge {
-		return "", ErrPKCEMismatch
+		return "", "", ErrPKCEMismatch
 	}
-	return session.id_token, nil
+	return session.id_token, session.refreshFor, nil
 }

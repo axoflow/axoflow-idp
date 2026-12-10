@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
 	"github.com/axoflow/axoflow-idp/internal/routes"
 	"github.com/axoflow/axoflow-idp/internal/session"
@@ -125,6 +126,7 @@ type config struct {
 		FilePath          string `json:"filePath,omitempty"`
 		GenerateIfMissing bool   `json:"generateIfMissing,omitempty"`
 	} `json:"signingKey"`
+	RefreshTokens bool `json:"refreshTokens,omitempty"`
 }
 
 func LoadConfig() (cfg config, err error) {
@@ -342,6 +344,9 @@ func main() {
 	routesCfg.User = u
 	routesCfg.CodeStore = codestore.New()
 	routesCfg.TokenStore = tokenstore.New(*cfg.Token)
+	if cfg.RefreshTokens {
+		routesCfg.RefreshStore = refreshstore.New()
+	}
 	routesCfg.ResetTokens = resettoken.New(passwordResetLinkTTL)
 	r, err := routes.New(routesCfg)
 	if err != nil {

@@ -59,6 +59,24 @@ PKCE (RFC 7636) is supported with the `S256` method only. A code issued for a
 `code_challenge` is redeemed only with the matching `code_verifier`, and a
 `code_verifier` sent for a code issued without a challenge is refused.
 
+## Refresh tokens
+
+Refresh tokens are off unless the configuration has `"refreshTokens": true`.
+With them on, a client that asks for the `offline_access` scope gets a
+`refresh_token` next to its ID token, and trades it at `/token`
+(`grant_type=refresh_token`) for a new ID token and a new refresh token.
+
+- Every refresh replaces the token. Using a replaced token again revokes all
+  the tokens that descend from the same sign-in, except within 10 seconds of
+  the refresh, when it returns the same replacement, so two requests that
+  race do not sign the user out.
+- A token not used for 7 days expires, and no sign-in is refreshed for longer
+  than 30 days.
+- A password change or reset revokes the user's refresh tokens. `/revoke`
+  with a refresh token revokes all the tokens of that sign-in.
+- The tokens are kept in memory: a restart signs everyone out at their next
+  refresh.
+
 ## Sessions
 
 The `session` block of the configuration bounds a sign-in. Each value is a Go

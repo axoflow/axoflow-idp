@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/internal/tokenstore"
 	"github.com/axoflow/axoflow-idp/pkg/keychain"
 	"github.com/axoflow/axoflow-idp/pkg/oidc"
@@ -306,7 +307,7 @@ func TestOidcToken_ErrorEnvelope(t *testing.T) {
 
 func TestOidcToken_Success(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "")
+	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "", "")
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {"app"},
@@ -347,7 +348,7 @@ func TestOidcToken_Success(t *testing.T) {
 
 func TestOidcToken_CodeOfAnotherClient(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "")
+	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "", "")
 
 	rec := postToken(t, r, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -414,6 +415,158 @@ func TestOidcToken_PKCE(t *testing.T) {
 				t.Errorf("status = %d, want %d (body=%q)", rec.Code, tt.wantCode, rec.Body.String())
 			}
 		})
+	}
+}
+
+func authorizeCode(t *testing.T, r *Routes, cookie *http.Cookie, scope string) string {
+	t.Helper()
+	return locationQuery(t, authGet(t, r, cookie, url.Values{
+		"scope":         {scope},
+		"response_type": {"code"},
+		"client_id":     {"app"},
+		"redirect_uri":  {testRedirectURI},
+	})).Get("code")
+}
+
+func redeemCode(t *testing.T, r *Routes, code string) *httptest.ResponseRecorder {
+	t.Helper()
+	return postToken(t, r, url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {"app"},
+		"client_secret": {"s"},
+		"redirect_uri":  {testRedirectURI},
+		"code":          {code},
+	})
+}
+
+func refresh(t *testing.T, r *Routes, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	return postToken(t, r, url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {"app"},
+		"client_secret": {"s"},
+		"refresh_token": {token},
+	})
+}
+
+func tokens(t *testing.T, rec *httptest.ResponseRecorder) (idToken, refreshToken string) {
+	t.Helper()
+	var body struct {
+		IDToken      string `json:"id_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("status %d, body %q: %v", rec.Code, rec.Body.String(), err)
+	}
+	return body.IDToken, body.RefreshToken
+}
+
+func TestOidcToken_RefreshTokenNeedsOfflineAccess(t *testing.T) {
+	tests := []struct {
+		name    string
+		enabled bool
+		scope   string
+		want    bool
+	}{
+		{"offline_access requested", true, "openid offline_access", true},
+		{"offline_access not requested", true, "openid", false},
+		{"refresh tokens disabled", false, "openid offline_access", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, cookie := newOidcTestRoutes(t)
+			if tt.enabled {
+				r.refreshStore = refreshstore.New()
+			}
+
+			idToken, refreshToken := tokens(t, redeemCode(t, r, authorizeCode(t, r, cookie, tt.scope)))
+			if idToken == "" {
+				t.Fatal("no id_token")
+			}
+			if got := refreshToken != ""; got != tt.want {
+				t.Errorf("refresh_token present = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestOidcToken_RefreshGrant(t *testing.T) {
+	r, cookie := newOidcTestRoutes(t)
+	r.refreshStore = refreshstore.New()
+	_, first := tokens(t, redeemCode(t, r, authorizeCode(t, r, cookie, "openid offline_access")))
+
+	rec := refresh(t, r, first)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%q)", rec.Code, rec.Body.String())
+	}
+	idToken, second := tokens(t, rec)
+	if second == "" || second == first {
+		t.Errorf("refresh_token = %q, want one that replaces %q", second, first)
+	}
+	userinfo, err := r.oidc.GetUserinfoFromToken(idToken)
+	if err != nil || userinfo.Subject != "bob" {
+		t.Errorf("id_token is for %+v (%v), want bob", userinfo, err)
+	}
+	if aud, _ := r.oidc.TokenAudience(idToken); aud != "app" {
+		t.Errorf("id_token audience = %q, want app", aud)
+	}
+}
+
+func TestOidcToken_CodeFromBeforeAPasswordChangeGetsNoRefreshToken(t *testing.T) {
+	r, cookie := newOidcTestRoutes(t)
+	r.refreshStore = refreshstore.New()
+	code := authorizeCode(t, r, cookie, "openid offline_access")
+
+	r.signOutEverywhere("bob")
+
+	if _, refreshToken := tokens(t, redeemCode(t, r, code)); refreshToken != "" {
+		t.Error("the code still got a refresh token")
+	}
+}
+
+func TestOidcToken_RefreshGrantRefused(t *testing.T) {
+	r, _ := newOidcTestRoutes(t)
+	if rec := refresh(t, r, "any"); !strings.Contains(rec.Body.String(), "unsupported_grant_type") {
+		t.Errorf("refresh tokens disabled: body = %q, want unsupported_grant_type", rec.Body.String())
+	}
+
+	r.refreshStore = refreshstore.New()
+	tests := []struct {
+		name  string
+		token string
+	}{
+		{"an unknown token", "unknown"},
+		{"the token of a deleted user", r.refreshStore.Issue(refreshstore.Grant{UserID: "gone", ClientID: "app"})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := refresh(t, r, tt.token)
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_grant") {
+				t.Errorf("status %d, body %q, want 400 invalid_grant", rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestOidcRevoke_RefreshToken(t *testing.T) {
+	r, _ := newOidcTestRoutes(t)
+	r.refreshStore = refreshstore.New()
+	token := r.refreshStore.Issue(refreshstore.Grant{UserID: "bob", ClientID: "app"})
+
+	req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(url.Values{
+		"token":         {token},
+		"client_id":     {"app"},
+		"client_secret": {"s"},
+	}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.OidcRevoke(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if rec := refresh(t, r, token); rec.Code != http.StatusBadRequest {
+		t.Errorf("the revoked token still refreshes: status %d", rec.Code)
 	}
 }
 

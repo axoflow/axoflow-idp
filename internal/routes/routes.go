@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
 	"github.com/axoflow/axoflow-idp/internal/session"
 	"github.com/axoflow/axoflow-idp/internal/tokenstore"
@@ -38,6 +39,7 @@ type Config struct {
 	User          *user.User
 	CodeStore     *codestore.CodeStore
 	TokenStore    *tokenstore.TokenStore
+	RefreshStore  *refreshstore.Store // nil unless refresh tokens are enabled
 	ResetTokens   *resettoken.Store
 	BaseURL       string
 	PathPrefix    string
@@ -52,6 +54,7 @@ type Routes struct {
 	user          *user.User
 	store         *codestore.CodeStore
 	tokenStore    *tokenstore.TokenStore
+	refreshStore  *refreshstore.Store
 	resetTokens   *resettoken.Store
 	baseURL       string
 	prefix        string
@@ -114,6 +117,7 @@ func New(config Config) (*Routes, error) {
 		user:          config.User,
 		store:         config.CodeStore,
 		tokenStore:    config.TokenStore,
+		refreshStore:  config.RefreshStore,
 		resetTokens:   config.ResetTokens,
 		baseURL:       config.BaseURL,
 		prefix:        config.PathPrefix,
@@ -124,6 +128,16 @@ func New(config Config) (*Routes, error) {
 		logins:        newLimiter(),
 		signInOrigin:  signInOrigin,
 	}, nil
+}
+
+// signOutEverywhere ends what a user holds once their password has changed.
+func (r *Routes) signOutEverywhere(userID string) {
+	r.session.DeleteUserSessions(userID)
+	if r.refreshStore != nil {
+		// a code on its way to /token would otherwise start a family after the revocation
+		r.store.DropRefresh(userID)
+		r.refreshStore.RevokeUser(userID)
+	}
 }
 
 // findTemplatesDir locates the HTML templates directory. It checks, in order:
