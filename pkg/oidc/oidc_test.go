@@ -131,6 +131,15 @@ func TestValidateAuthenticationRequest(t *testing.T) {
 	if err := o.ValidateAuthenticationRequest(bad); err == nil {
 		t.Error("domain-suffix redirect_uri should be rejected")
 	}
+
+	for _, method := range []string{"", "plain"} {
+		bad = base
+		bad.CodeChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+		bad.CodeChallengeMethod = method
+		if err := o.ValidateAuthenticationRequest(bad); err == nil || err.Error() != "invalid_request" {
+			t.Errorf("code_challenge_method %q: err = %v, want invalid_request", method, err)
+		}
+	}
 }
 
 func TestValidateTokenRequest_ExactRedirect(t *testing.T) {

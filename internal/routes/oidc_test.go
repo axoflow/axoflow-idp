@@ -289,7 +289,7 @@ func TestOidcToken_ErrorEnvelope(t *testing.T) {
 
 func TestOidcToken_Success(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb")
+	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "")
 	form := url.Values{
 		"grant_type":    {"authorization_code"},
 		"client_id":     {"app"},
@@ -330,7 +330,7 @@ func TestOidcToken_Success(t *testing.T) {
 
 func TestOidcToken_CodeOfAnotherClient(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb")
+	code := r.store.Create("the-id-token", "app", "https://app.example.com/cb", "")
 
 	rec := postToken(t, r, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -352,6 +352,51 @@ func TestOidcToken_CodeOfAnotherClient(t *testing.T) {
 	})
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("the refused redemption must spend the code: status %d", rec.Code)
+	}
+}
+
+func TestOidcToken_PKCE(t *testing.T) {
+	// RFC 7636 Appendix B
+	const (
+		verifier  = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+		challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+	)
+
+	tests := []struct {
+		name      string
+		challenge string
+		verifier  string
+		wantCode  int
+	}{
+		{"the verifier of the challenge", challenge, verifier, http.StatusOK},
+		{"another verifier", challenge, "another-verifier", http.StatusBadRequest},
+		{"a challenge and no verifier", challenge, "", http.StatusBadRequest},
+		{"a verifier and no challenge", "", verifier, http.StatusBadRequest},
+	}
+	r, cookie := newOidcTestRoutes(t)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code := locationQuery(t, authGet(t, r, cookie, url.Values{
+				"scope":                 {"openid"},
+				"response_type":         {"code"},
+				"client_id":             {"app"},
+				"redirect_uri":          {testRedirectURI},
+				"code_challenge":        {tt.challenge},
+				"code_challenge_method": {"S256"},
+			})).Get("code")
+
+			rec := postToken(t, r, url.Values{
+				"grant_type":    {"authorization_code"},
+				"client_id":     {"app"},
+				"client_secret": {"s"},
+				"redirect_uri":  {testRedirectURI},
+				"code":          {code},
+				"code_verifier": {tt.verifier},
+			})
+			if rec.Code != tt.wantCode {
+				t.Errorf("status = %d, want %d (body=%q)", rec.Code, tt.wantCode, rec.Body.String())
+			}
+		})
 	}
 }
 

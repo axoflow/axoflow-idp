@@ -26,6 +26,7 @@ type code struct {
 	id_token    string
 	clientID    string
 	redirectURI string
+	challenge   string
 }
 
 type CodeStore struct {
@@ -39,6 +40,7 @@ var (
 	ErrExpired          = errors.New("code expired")
 	ErrClientMismatch   = errors.New("code issued to another client")
 	ErrRedirectMismatch = errors.New("code issued for another redirect_uri")
+	ErrPKCEMismatch     = errors.New("code issued for another code_challenge")
 )
 
 func New() *CodeStore {
@@ -67,8 +69,8 @@ func (s *CodeStore) cleanUp() {
 	}
 }
 
-// Create stores the ID token under a new code bound to clientID and redirectURI.
-func (s *CodeStore) Create(id_token, clientID, redirectURI string) string {
+// Create stores the ID token under a new code bound to clientID, redirectURI and the PKCE challenge.
+func (s *CodeStore) Create(id_token, clientID, redirectURI, challenge string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -80,6 +82,7 @@ func (s *CodeStore) Create(id_token, clientID, redirectURI string) string {
 		id_token:    id_token,
 		clientID:    clientID,
 		redirectURI: redirectURI,
+		challenge:   challenge,
 	}
 
 	return id
@@ -87,7 +90,7 @@ func (s *CodeStore) Create(id_token, clientID, redirectURI string) string {
 
 // Pop consumes the code even when the binding fails: single use per RFC 6749 §4.1.2.
 // It refuses an expired code, whether or not cleanUp has run since it expired.
-func (s *CodeStore) Pop(code, clientID, redirectURI string) (string, error) {
+func (s *CodeStore) Pop(code, clientID, redirectURI, challenge string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -105,6 +108,9 @@ func (s *CodeStore) Pop(code, clientID, redirectURI string) (string, error) {
 	}
 	if session.redirectURI != redirectURI {
 		return "", ErrRedirectMismatch
+	}
+	if session.challenge != challenge {
+		return "", ErrPKCEMismatch
 	}
 	return session.id_token, nil
 }
