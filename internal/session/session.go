@@ -18,19 +18,34 @@ import (
 	"crypto/rand"
 	"errors"
 	"sync"
+	"time"
 )
 
+// Config bounds how long a session lives on the server; a zero TTL disables that bound.
+type Config struct {
+	// IdleTTL ends a session not used for this long.
+	IdleTTL time.Duration
+	// AbsoluteTTL ends a session this long after it was created, used or not.
+	AbsoluteTTL time.Duration
+}
+
 type session struct {
-	userID string
+	userID    string
+	createdAt time.Time
+	lastSeen  time.Time
 }
 
 type Session struct {
-	mu       sync.RWMutex
+	mu       sync.Mutex
+	cfg      Config
+	now      func() time.Time
 	sessions map[string]session
 }
 
-func New() *Session {
+func New(cfg Config) *Session {
 	return &Session{
+		cfg:      cfg,
+		now:      time.Now,
 		sessions: map[string]session{},
 	}
 }
@@ -41,21 +56,48 @@ func (s *Session) Create(userId string) string {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[id] = session{userID: userId}
+	now := s.now()
+	s.sessions[id] = session{userID: userId, createdAt: now, lastSeen: now}
 
 	return id
 }
 
 func (s *Session) Get(sessionId string) (string, error) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	session, ok := s.sessions[sessionId]
 	if !ok {
 		return "", errors.New("session not found")
 	}
 
+	now := s.now()
+	if s.expired(session, now) {
+		return "", errors.New("session expired")
+	}
+	session.lastSeen = now
+	s.sessions[sessionId] = session
+
 	return session.userID, nil
+}
+
+func (s *Session) expired(ses session, now time.Time) bool {
+	if s.cfg.AbsoluteTTL > 0 && now.After(ses.createdAt.Add(s.cfg.AbsoluteTTL)) {
+		return true
+	}
+	return s.cfg.IdleTTL > 0 && now.After(ses.lastSeen.Add(s.cfg.IdleTTL))
+}
+
+func (s *Session) CleanUp() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	for id, ses := range s.sessions {
+		if s.expired(ses, now) {
+			delete(s.sessions, id)
+		}
+	}
 }
 
 func (s *Session) Delete(sessionId string) {
