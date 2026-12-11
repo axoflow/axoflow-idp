@@ -465,37 +465,46 @@ func (o *Oidc) ValidateRevocationRequest(req RevocationRequest) error {
 	return nil
 }
 
-// verifiedClaims returns the claims of a token this provider signed.
-func (o *Oidc) verifiedClaims(tokenString string) (IDTokenPayload, error) {
+// verifiedClaims returns the claims of a token this provider signed, and the payload they were read from.
+func (o *Oidc) verifiedClaims(tokenString string) (IDTokenPayload, []byte, error) {
 	var claims IDTokenPayload
 	token, err := jose.ParseSignedCompact(tokenString, []jose.SignatureAlgorithm{jose.RS256})
 	if err != nil {
-		return claims, fmt.Errorf("failed to parse token: %w", err)
+		return claims, nil, fmt.Errorf("failed to parse token: %w", err)
 	}
 
 	payload, err := token.Verify(o.keychain.GetAll()[0].Public().Key)
 	if err != nil {
-		return claims, fmt.Errorf("failed to verify token: %w", err)
+		return claims, nil, fmt.Errorf("failed to verify token: %w", err)
 	}
 
 	if err := json.Unmarshal(payload, &claims); err != nil {
-		return claims, fmt.Errorf("failed to unmarshal claims: %w", err)
+		return claims, nil, fmt.Errorf("failed to unmarshal claims: %w", err)
 	}
-	return claims, nil
+	return claims, payload, nil
 }
 
-// TokenAudience returns the client a token this provider signed was issued
-// to.
-func (o *Oidc) TokenAudience(tokenString string) (string, error) {
-	claims, err := o.verifiedClaims(tokenString)
+// Token identifies a token this provider signed.
+type Token struct {
+	// ID is a digest of what was signed: the string a client sends has more than one spelling that verifies.
+	ID string
+	// Audience is the client the token was issued to.
+	Audience string
+}
+
+// VerifyToken identifies a token this provider signed, expired or not.
+func (o *Oidc) VerifyToken(tokenString string) (Token, error) {
+	claims, payload, err := o.verifiedClaims(tokenString)
 	if err != nil {
-		return "", err
+		return Token{}, err
 	}
-	return claims.Audience, nil
+
+	id := sha256.Sum256(payload)
+	return Token{ID: base64.RawURLEncoding.EncodeToString(id[:]), Audience: claims.Audience}, nil
 }
 
 func (o *Oidc) GetUserinfoFromToken(tokenString string) (*UserinfoResponse, error) {
-	claims, err := o.verifiedClaims(tokenString)
+	claims, _, err := o.verifiedClaims(tokenString)
 	if err != nil {
 		return nil, err
 	}

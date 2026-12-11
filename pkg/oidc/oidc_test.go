@@ -262,6 +262,33 @@ func TestTokenRefusedAtItsExp(t *testing.T) {
 	}
 }
 
+func TestVerifyToken(t *testing.T) {
+	o := newSignedOidc(t, Config{})
+	mint := func(nonce string) string {
+		token, err := o.GenerateIDToken(user.UserInfo{ID: "u1", Username: "alice"}, "app", nonce)
+		if err != nil {
+			t.Fatalf("GenerateIDToken: %v", err)
+		}
+		return token
+	}
+
+	token, err := o.VerifyToken(mint("first"))
+	if err != nil || token.ID == "" || token.Audience != "app" {
+		t.Fatalf("VerifyToken = %+v, %v; want an id and the audience app", token, err)
+	}
+	if other, err := o.VerifyToken(mint("second")); err != nil || other.ID == token.ID {
+		t.Errorf("a second token has the id %q (%v), want one of its own", other.ID, err)
+	}
+	if _, err := o.VerifyToken("not-a-token"); err == nil {
+		t.Error("a string this provider did not sign has an id")
+	}
+
+	o.idTokenTTL = 0
+	if _, err := o.VerifyToken(mint("expired")); err != nil {
+		t.Errorf("an expired token cannot be identified, so not revoked either: %v", err)
+	}
+}
+
 func TestValidateAuthenticationRequestScope(t *testing.T) {
 	o := newTestOidc(t, []Client{{
 		Id:           "app",
