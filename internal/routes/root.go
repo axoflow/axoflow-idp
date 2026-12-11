@@ -152,6 +152,10 @@ func (r *Routes) login(res http.ResponseWriter, req *http.Request) *user.UserInf
 		return nil
 	}
 
+	// the new cookie replaces the request's, which would leave its session usable by a copy of it
+	for _, replaced := range req.CookiesNamed("session") {
+		r.session.Delete(replaced.Value)
+	}
 	r.setDeviceCookie(res, username)
 	r.setSessionCookie(res, r.session.Create(account.ID))
 	return &account

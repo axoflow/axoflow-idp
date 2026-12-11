@@ -1,0 +1,85 @@
+// Copyright © 2026 Axoflow
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//    http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package routes
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+func TestAdminDeleteUser_EndsTheUsersSessions(t *testing.T) {
+	r := newTestRoutes(t, false)
+	bobSession := r.session.Create("bob")
+	cookie, csrf := r.authed("admin1")
+
+	rec := postForm(r.AdminDeleteUser, "/admin/users/delete", cookie, url.Values{"csrf_token": {csrf}, "user_id": {"bob"}})
+
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("status = %d, want 303", rec.Code)
+	}
+	if _, err := r.session.Get(bobSession); err == nil {
+		t.Error("the deleted user's session is still held")
+	}
+	if _, err := r.session.Get(cookie.Value); err != nil {
+		t.Error("the admin's session was ended")
+	}
+}
+
+// The /oidc/auth form signs in over a live session and replaces its cookie.
+func TestOidcAuth_LoginEndsTheReplacedSession(t *testing.T) {
+	tests := map[string]struct {
+		password  string
+		wantEnded bool
+	}{
+		"a successful login": {"bobpass1", true},
+		"a failed login":     {"wrong", false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r, old := newOidcTestRoutes(t)
+			// a browser can hold a second session cookie, set for another path
+			stale := &http.Cookie{Name: "session", Value: r.session.Create("bob")}
+			q := url.Values{"scope": {"openid"}, "response_type": {"code"}, "client_id": {"app"}, "redirect_uri": {testRedirectURI}}
+			form := url.Values{"username": {"bob"}, "password": {tt.password}}
+			req := httptest.NewRequest(http.MethodPost, "/oidc/auth?"+q.Encode(), strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.AddCookie(old)
+			req.AddCookie(stale)
+			rec := httptest.NewRecorder()
+
+			r.OidcAuth(rec, req)
+
+			for name, cookie := range map[string]*http.Cookie{"first": old, "second": stale} {
+				_, err := r.session.Get(cookie.Value)
+				if ended := err != nil; ended != tt.wantEnded {
+					t.Fatalf("the session of the %s cookie ended = %t, want %t (status %d)", name, ended, tt.wantEnded, rec.Code)
+				}
+			}
+			if !tt.wantEnded {
+				return
+			}
+			replacement := sessionCookieOf(rec)
+			if replacement == nil {
+				t.Fatalf("no new session cookie (status %d)", rec.Code)
+			}
+			if _, err := r.session.Get(replacement.Value); err != nil {
+				t.Error("the new session does not resolve")
+			}
+		})
+	}
+}
