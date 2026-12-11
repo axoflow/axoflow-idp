@@ -332,6 +332,16 @@ func (o *Oidc) ValidateRedirect(clientID, redirectUri string) error {
 	return nil
 }
 
+// AuthError is an authorization error that explains its code in an error_description (RFC 6749 §4.1.2.1).
+type AuthError struct {
+	Code        string
+	Description string
+}
+
+func (e AuthError) Error() string {
+	return e.Code
+}
+
 func (o *Oidc) ValidateAuthenticationRequest(req AuthenticationRequest) error {
 	if !slices.Contains(strings.Fields(req.Scope), "openid") {
 		return errors.New("invalid_scope")
@@ -343,7 +353,7 @@ func (o *Oidc) ValidateAuthenticationRequest(req AuthenticationRequest) error {
 
 	// an omitted method means plain (RFC 7636 §4.3), which is not supported
 	if req.CodeChallenge != "" && req.CodeChallengeMethod != codeChallengeMethodS256 {
-		return errors.New("invalid_request")
+		return AuthError{Code: "invalid_request", Description: "code_challenge_method must be S256"}
 	}
 
 	return o.ValidateRedirect(req.ClientID, req.RedirectUri)

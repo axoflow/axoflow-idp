@@ -188,6 +188,23 @@ func TestOidcAuth_ErrorRedirectEchoesState(t *testing.T) {
 	}
 }
 
+func TestOidcAuth_RefusedChallengeMethodIsDescribed(t *testing.T) {
+	r, cookie := newOidcTestRoutes(t)
+
+	q := locationQuery(t, authGet(t, r, cookie, url.Values{
+		"scope":                 {"openid"},
+		"response_type":         {"code"},
+		"client_id":             {"app"},
+		"redirect_uri":          {testRedirectURI},
+		"code_challenge":        {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"},
+		"code_challenge_method": {"plain"},
+	}))
+
+	if q.Get("error") != "invalid_request" || !strings.Contains(q.Get("error_description"), "S256") {
+		t.Errorf("error = %q, error_description = %q, want invalid_request and a description naming S256", q.Get("error"), q.Get("error_description"))
+	}
+}
+
 func TestOidcAuth_UnregisteredRedirectIsNotRedirect(t *testing.T) {
 	r, cookie := newOidcTestRoutes(t)
 
