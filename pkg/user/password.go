@@ -17,6 +17,7 @@ package user
 import (
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -62,7 +63,8 @@ func hash(salt []byte, password string) string {
 // verifyPassword verifies a plaintext password against a stored hash string,
 // with the derivation run through kdf; the error is ErrBusy when the gate
 // refused. Supports argon2id PHC strings ($argon2id$...) and bcrypt MCF
-// strings ($2a$/$2b$/$2y$...).
+// strings ($2a$/$2b$/$2y$...). A stored value that can never match, such as
+// LockedPasswordHash, goes through refuse.
 func verifyPassword(user UserInfo, password string) (bool, error) {
 	var ok bool
 	switch {
@@ -71,7 +73,7 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		if !valid {
 			slog.Warn("stored argon2id hash is malformed or outside the supported parameters", "user", user.ID,
 				"max_memory_kib", maxArgon2Memory, "max_time", maxArgon2Time, "max_threads", maxArgon2Threads)
-			return false, nil
+			return refuse(password)
 		}
 		err := kdf.run(func() {
 			actual := argon2.IDKey([]byte(password), params.salt, params.time, params.memory, params.threads, uint32(len(params.key)))
@@ -79,10 +81,22 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		})
 		return ok, err
 	case strings.HasPrefix(user.Password, "$2"):
-		err := kdf.run(func() {
-			ok = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)) == nil
-		})
-		return ok, err
+		if overBcryptCost(user.Password) {
+			slog.Warn("stored bcrypt hash is above the supported cost", "user", user.ID, "max_cost", maxBcryptCost)
+			return refuse(password)
+		}
+		compared := bcrypt.ErrMismatchedHashAndPassword
+		if err := kdf.run(func() {
+			compared = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password))
+		}); err != nil {
+			return false, err
+		}
+		// any other error is a hash bcrypt cannot read, which it answers before doing any work
+		if compared != nil && !errors.Is(compared, bcrypt.ErrMismatchedHashAndPassword) {
+			slog.Warn("stored bcrypt hash is malformed", "user", user.ID)
+			return refuse(password)
+		}
+		return compared == nil, nil
 	default:
 		// Backward compat: Password was []byte, serialized by encoding/json as standard base64.
 		// Salt was user.ID.String() with the current argon2id parameters.
@@ -93,7 +107,7 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		// their own salt) before changing their ID.
 		raw, err := base64.StdEncoding.DecodeString(user.Password)
 		if err != nil {
-			return false, nil //nolint:nilerr // not a hash this server can match: no error, no match
+			return refuse(password)
 		}
 		err = kdf.run(func() {
 			expected := argon2.IDKey([]byte(password), []byte(user.ID), argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
@@ -101,6 +115,25 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		})
 		return ok, err
 	}
+}
+
+// maxBcryptCost bounds a stored bcrypt hash: a comparison runs 2^cost rounds
+// in a slot of the derivation gate, about two seconds at 15 and hours at 31.
+const maxBcryptCost = 15
+
+func overBcryptCost(encoded string) bool {
+	cost, err := bcrypt.Cost([]byte(encoded))
+	return err == nil && cost > maxBcryptCost
+}
+
+// refuse answers false after the derivation a wrong password costs, so a
+// faster answer does not tell an unknown username, or an account that can
+// never match, from a real one.
+func refuse(password string) (bool, error) {
+	err := kdf.run(func() {
+		argon2.IDKey([]byte(password), []byte("timing-equalization-salt"), argon2Time, argon2Memory, argon2Threads, argon2KeyLen)
+	})
+	return false, err
 }
 
 // Bounds on the parameters of a stored argon2id string. users.json is read
