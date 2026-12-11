@@ -49,10 +49,6 @@ func newTestRoutes(t *testing.T, static bool) *Routes {
 			t.Fatalf("seed password: %v", err)
 		}
 	}
-	if err := seed.SaveUsers(); err != nil {
-		t.Fatalf("save seed: %v", err)
-	}
-
 	u, err := user.New(user.Config{FilePath: path, Static: static, UserAdminGroup: "admins"})
 	if err != nil {
 		t.Fatalf("user store: %v", err)
@@ -506,10 +502,6 @@ func TestSetPassword_ValidTokenDeletedUser(t *testing.T) {
 	if err := r.user.AdminDelete("admin1", "bob"); err != nil {
 		t.Fatalf("AdminDelete: %v", err)
 	}
-	if err := r.user.SaveUsers(); err != nil {
-		t.Fatalf("SaveUsers: %v", err)
-	}
-
 	form := url.Values{"token": {tok}, "new_password": {"freshpass"}}
 	req := httptest.NewRequest(http.MethodPost, "/set-password", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
