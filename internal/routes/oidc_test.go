@@ -417,31 +417,43 @@ func TestOidcToken_PKCE(t *testing.T) {
 	}
 }
 
-func TestOidcRevokeBadClientCredentials(t *testing.T) {
-	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+func TestOidcRevoke_Responses(t *testing.T) {
+	tests := map[string]struct {
+		form       url.Values
+		wantStatus int
+		wantError  string
+	}{
+		// RFC 7009 §2.1: failed client authentication is not a 200
+		"a wrong client secret": {
+			url.Values{"token": {"some-token"}, "client_id": {"app"}, "client_secret": {"wrong-secret"}},
+			http.StatusUnauthorized, "invalid_client",
+		},
+		// RFC 7009 §2.1 requires the token: only one that is sent can be an unknown one
+		"no token": {
+			url.Values{"client_id": {"app"}, "client_secret": {"s3cret"}},
+			http.StatusBadRequest, "invalid_request",
+		},
+		"an unknown token": {
+			url.Values{"token": {"some-token"}, "client_id": {"app"}, "client_secret": {"s3cret"}},
+			http.StatusOK, "",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := newTokenTestRoutes(t)
+			req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(tt.form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			rec := httptest.NewRecorder()
+			r.OidcRevoke(rec, req)
 
-	form := url.Values{
-		"token":         {"some-token"},
-		"client_id":     {"app"},
-		"client_secret": {"wrong-secret"},
-	}
-	req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	rec := httptest.NewRecorder()
-	r.OidcRevoke(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status = %d, want %d (RFC 7009 §2.1: failed client auth is not a 200)", rec.Code, http.StatusUnauthorized)
-	}
-	var body struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode error body: %v", err)
-	}
-	if body.Error != "invalid_client" {
-		t.Errorf("error = %q, want %q", body.Error, "invalid_client")
+			var body struct {
+				Error string `json:"error"`
+			}
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if rec.Code != tt.wantStatus || body.Error != tt.wantError {
+				t.Errorf("status %d, body %q; want %d %s", rec.Code, rec.Body.String(), tt.wantStatus, tt.wantError)
+			}
+		})
 	}
 }
 
