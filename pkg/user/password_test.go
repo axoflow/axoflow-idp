@@ -107,6 +107,20 @@ func TestVerifyBcrypt_BusyGateVerifiesNothing(t *testing.T) {
 	}
 }
 
+// A comparison runs 2^cost rounds in a slot every password check shares.
+func TestVerifyBcrypt_CostAboveTheBound(t *testing.T) {
+	// bcrypt.GenerateFromPassword("secret", 16)
+	const stored = "$2a$16$paVvNhMKyXejCivX4cZcnO/8ug1qC2k0k3xc9LkkglQLRqvOA1qxG"
+
+	if verifies(t, UserInfo{Password: stored}, "secret") {
+		t.Error("a hash above the cost bound was run")
+	}
+	// running a cost of 15 takes seconds, so the other side of the bound is read, not run
+	if overBcryptCost("$2a$15$" + stored[7:]) {
+		t.Error("a hash at the cost bound is refused")
+	}
+}
+
 // A stored value that can never match is refused after a derivation, as a
 // wrong password is: an answer at once tells such an account from a real one.
 func TestVerify_UnmatchableHashCostsADerivation(t *testing.T) {

@@ -81,6 +81,10 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		})
 		return ok, err
 	case strings.HasPrefix(user.Password, "$2"):
+		if overBcryptCost(user.Password) {
+			slog.Warn("stored bcrypt hash is above the supported cost", "user", user.ID, "max_cost", maxBcryptCost)
+			return refuse(password)
+		}
 		compared := bcrypt.ErrMismatchedHashAndPassword
 		if err := kdf.run(func() {
 			compared = bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password))
@@ -111,6 +115,15 @@ func verifyPassword(user UserInfo, password string) (bool, error) {
 		})
 		return ok, err
 	}
+}
+
+// maxBcryptCost bounds a stored bcrypt hash: a comparison runs 2^cost rounds
+// in a slot of the derivation gate, about two seconds at 15 and hours at 31.
+const maxBcryptCost = 15
+
+func overBcryptCost(encoded string) bool {
+	cost, err := bcrypt.Cost([]byte(encoded))
+	return err == nil && cost > maxBcryptCost
 }
 
 // refuse answers false after the derivation a wrong password costs, so a

@@ -128,6 +128,11 @@ is not applied, and a seed user deleted from the database is not recreated.
 given. `ID` is optional (a ULID is generated). Duplicate usernames or ids are
 rejected before anything is written.
 
+A stored hash outside these bounds never verifies, and a sign-in against it is
+logged: argon2id with up to 32 MiB of memory, 10 passes and 4 threads, and
+bcrypt with a cost up to 15. A sign-in runs the hash it finds, so a costlier
+one would hold up the sign-ins of everyone else.
+
 ## Contributing
 
 If you find this project useful, help us:
