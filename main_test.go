@@ -161,7 +161,7 @@ func newTestMuxWithUsers(t *testing.T, baseUrl string, u *user.User) http.Handle
 	cfg.Session = session.New(session.Config{})
 	cfg.User = u
 	cfg.CodeStore = codestore.New()
-	cfg.TokenStore = tokenstore.New(tokenstore.Config{TTL: time.Hour})
+	cfg.TokenStore = tokenstore.New()
 	cfg.ResetTokens = resettoken.New(time.Hour)
 	r, err := routes.New(cfg)
 	if err != nil {

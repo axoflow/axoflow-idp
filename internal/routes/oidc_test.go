@@ -419,7 +419,7 @@ func TestOidcToken_PKCE(t *testing.T) {
 
 func TestOidcRevokeBadClientCredentials(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+	r.tokenStore = tokenstore.New()
 
 	form := url.Values{
 		"token":         {"some-token"},
@@ -445,28 +445,63 @@ func TestOidcRevokeBadClientCredentials(t *testing.T) {
 	}
 }
 
+func revokeToken(t *testing.T, r *Routes, token, clientID, secret string) int {
+	t.Helper()
+	form := url.Values{"token": {token}, "client_id": {clientID}, "client_secret": {secret}}
+	req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	r.OidcRevoke(rec, req)
+	return rec.Code
+}
+
+func userinfoStatus(t *testing.T, r *Routes, token string) int {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/oidc/userinfo", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	r.OidcUserinfo(rec, req)
+	return rec.Code
+}
+
 // A client revokes only its own tokens: another client's revocation is
 // answered 200 and records nothing.
 func TestOidcRevoke_Ownership(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+	r.tokenStore = tokenstore.New()
 	token, err := r.oidc.GenerateIDToken(user.UserInfo{ID: "bob", Username: "bob"}, "app", "")
 	if err != nil {
 		t.Fatalf("GenerateIDToken: %v", err)
 	}
-	revoke := func(clientID, secret string) int {
-		form := url.Values{"token": {token}, "client_id": {clientID}, "client_secret": {secret}}
-		req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(form.Encode()))
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rec := httptest.NewRecorder()
-		r.OidcRevoke(rec, req)
-		return rec.Code
+
+	if code := revokeToken(t, r, token, "other", "0ther"); code != http.StatusOK || userinfoStatus(t, r, token) != http.StatusOK {
+		t.Fatalf("another client's revocation = %d, userinfo %d; want 200 and the token still accepted", code, userinfoStatus(t, r, token))
+	}
+	if code := revokeToken(t, r, token, "app", "s3cret"); code != http.StatusOK || userinfoStatus(t, r, token) != http.StatusUnauthorized {
+		t.Errorf("the owner's revocation = %d, userinfo %d; want 200 and the token refused", code, userinfoStatus(t, r, token))
+	}
+}
+
+func TestOidcRevoke_HoldsForEverySpellingOfTheToken(t *testing.T) {
+	r := newTokenTestRoutes(t)
+	r.tokenStore = tokenstore.New()
+	token, err := r.oidc.GenerateIDToken(user.UserInfo{ID: "bob", Username: "bob"}, "app", "")
+	if err != nil {
+		t.Fatalf("GenerateIDToken: %v", err)
+	}
+	// with the test key, the last character of the signature carries bits the decoder ignores
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := len(token) - 1
+	respelled := token[:last] + string(alphabet[strings.IndexByte(alphabet, token[last])^1])
+	if code := userinfoStatus(t, r, respelled); code != http.StatusOK {
+		t.Fatalf("the respelled token is not accepted to begin with: userinfo %d", code)
 	}
 
-	if code := revoke("other", "0ther"); code != http.StatusOK || r.tokenStore.IsRevoked(token) {
-		t.Fatalf("another client's revocation = %d, revoked %v; want 200 and not revoked", code, r.tokenStore.IsRevoked(token))
-	}
-	if code := revoke("app", "s3cret"); code != http.StatusOK || !r.tokenStore.IsRevoked(token) {
-		t.Errorf("the owner's revocation = %d, revoked %v; want 200 and revoked", code, r.tokenStore.IsRevoked(token))
+	revokeToken(t, r, token, "app", "s3cret")
+
+	for name, spelling := range map[string]string{"as revoked": token, "respelled": respelled} {
+		if code := userinfoStatus(t, r, spelling); code != http.StatusUnauthorized {
+			t.Errorf("%s: userinfo %d after the revocation, want 401", name, code)
+		}
 	}
 }

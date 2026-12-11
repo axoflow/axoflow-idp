@@ -292,11 +292,12 @@ func (r *Routes) OidcRevoke(res http.ResponseWriter, req *http.Request) {
 
 	// A client revokes only the tokens issued to it; another's token is
 	// answered as an unknown one, with nothing recorded (RFC 7009 §2.2).
-	if aud, err := r.oidc.TokenAudience(revocationRequest.Token); err != nil || aud != revocationRequest.ClientID {
+	token, err := r.oidc.VerifyToken(revocationRequest.Token)
+	if err != nil || token.Audience != revocationRequest.ClientID {
 		res.WriteHeader(http.StatusOK)
 		return
 	}
-	r.tokenStore.Revoke(revocationRequest.Token)
+	r.tokenStore.Revoke(token.ID, token.ExpiresAt)
 
 	res.WriteHeader(http.StatusOK)
 }
@@ -314,14 +315,17 @@ func (r *Routes) OidcUserinfo(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	token := parts[1]
-
-	if r.tokenStore.IsRevoked(token) {
+	token, err := r.oidc.VerifyToken(parts[1])
+	if err != nil {
+		http.Error(res, "invalid token", http.StatusUnauthorized)
+		return
+	}
+	if r.tokenStore.IsRevoked(token.ID) {
 		http.Error(res, "token has been revoked", http.StatusUnauthorized)
 		return
 	}
 
-	userinfo, err := r.oidc.GetUserinfoFromToken(token)
+	userinfo, err := r.oidc.GetUserinfoFromToken(parts[1])
 	if err != nil {
 		http.Error(res, "invalid token", http.StatusUnauthorized)
 		return

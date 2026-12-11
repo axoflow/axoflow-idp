@@ -19,29 +19,27 @@ import (
 	"time"
 )
 
-type Config struct {
-	TTL time.Duration `json:"ttl,omitempty"`
-}
-
 type TokenStore struct {
+	// revokedTokens holds when each revoked token expires.
 	revokedTokens map[string]time.Time
 	mu            sync.RWMutex
-	ttl           time.Duration
+	now           func() time.Time
 }
 
-func New(cfg Config) *TokenStore {
+func New() *TokenStore {
 	return &TokenStore{
 		revokedTokens: make(map[string]time.Time),
 		mu:            sync.RWMutex{},
-		ttl:           cfg.TTL,
+		now:           time.Now,
 	}
 }
 
-func (s *TokenStore) Revoke(token string) {
+// Revoke keeps the revocation until expiresAt: from then on the token is refused as expired.
+func (s *TokenStore) Revoke(token string, expiresAt time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.revokedTokens[token] = time.Now()
+	s.revokedTokens[token] = expiresAt
 }
 
 func (s *TokenStore) IsRevoked(token string) bool {
@@ -56,9 +54,9 @@ func (s *TokenStore) CleanUp() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
-	for token, revokedAt := range s.revokedTokens {
-		if now.Sub(revokedAt) > s.ttl {
+	now := s.now()
+	for token, expiresAt := range s.revokedTokens {
+		if !now.Before(expiresAt) {
 			delete(s.revokedTokens, token)
 		}
 	}

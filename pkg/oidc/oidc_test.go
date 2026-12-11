@@ -237,6 +237,62 @@ func TestGenerateIDTokenClaims(t *testing.T) {
 	}
 }
 
+func TestTokenRefusedAtItsExp(t *testing.T) {
+	o := newSignedOidc(t, Config{})
+
+	tests := map[string]struct {
+		ttl      time.Duration
+		accepted bool
+	}{
+		"before its exp": {time.Hour, true},
+		"at its exp":     {0, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			o.idTokenTTL = tt.ttl
+			token, err := o.GenerateIDToken(user.UserInfo{ID: "u1", Username: "alice"}, "app", "")
+			if err != nil {
+				t.Fatalf("GenerateIDToken: %v", err)
+			}
+
+			if _, err := o.GetUserinfoFromToken(token); (err == nil) != tt.accepted {
+				t.Errorf("GetUserinfoFromToken err = %v, want accepted %t", err, tt.accepted)
+			}
+		})
+	}
+}
+
+func TestVerifyToken(t *testing.T) {
+	o := newSignedOidc(t, Config{})
+	mint := func(nonce string) string {
+		token, err := o.GenerateIDToken(user.UserInfo{ID: "u1", Username: "alice"}, "app", nonce)
+		if err != nil {
+			t.Fatalf("GenerateIDToken: %v", err)
+		}
+		return token
+	}
+
+	first := mint("first")
+	token, err := o.VerifyToken(first)
+	if err != nil || token.ID == "" || token.Audience != "app" {
+		t.Fatalf("VerifyToken = %+v, %v; want an id and the audience app", token, err)
+	}
+	if exp := decodeIDToken(t, o, first).Expiration; token.ExpiresAt.Unix() != exp {
+		t.Errorf("ExpiresAt = %d, want the exp %d", token.ExpiresAt.Unix(), exp)
+	}
+	if other, err := o.VerifyToken(mint("second")); err != nil || other.ID == token.ID {
+		t.Errorf("a second token has the id %q (%v), want one of its own", other.ID, err)
+	}
+	if _, err := o.VerifyToken("not-a-token"); err == nil {
+		t.Error("a string this provider did not sign has an id")
+	}
+
+	o.idTokenTTL = 0
+	if _, err := o.VerifyToken(mint("expired")); err != nil {
+		t.Errorf("an expired token cannot be identified, so not revoked either: %v", err)
+	}
+}
+
 func TestValidateAuthenticationRequestScope(t *testing.T) {
 	o := newTestOidc(t, []Client{{
 		Id:           "app",
