@@ -15,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,11 +41,86 @@ import (
 // stays valid. Kept short to limit the window of a leaked link.
 const passwordResetLinkTTL = time.Hour
 
+const (
+	defaultCookieTTL = 7 * 24 * time.Hour
+	sweepInterval    = time.Hour
+)
+
+// sessionConfig holds Go duration strings such as "168h".
+type sessionConfig struct {
+	CookieTTL   string `json:"cookieTTL,omitempty"`
+	IdleTTL     string `json:"idleTTL,omitempty"`
+	AbsoluteTTL string `json:"absoluteTTL,omitempty"`
+}
+
+type sessionLimits struct {
+	cookie time.Duration
+	session.Config
+}
+
+func (c sessionConfig) limits() (sessionLimits, error) {
+	var (
+		limits sessionLimits
+		err    error
+	)
+
+	if limits.cookie, err = parseLimit("cookieTTL", c.CookieTTL, defaultCookieTTL); err != nil {
+		return limits, err
+	}
+	// Max-Age counts whole seconds, and a Max-Age of 0 makes a cookie that lasts until the browser closes
+	if limits.cookie < time.Second {
+		return limits, fmt.Errorf("session.cookieTTL %q must be at least 1s", c.CookieTTL)
+	}
+
+	if limits.IdleTTL, err = parseLimit("idleTTL", c.IdleTTL, 0); err != nil {
+		return limits, err
+	}
+	if limits.AbsoluteTTL, err = parseLimit("absoluteTTL", c.AbsoluteTTL, limits.cookie); err != nil {
+		return limits, err
+	}
+
+	return limits, nil
+}
+
+func parseLimit(name, value string, fallback time.Duration) (time.Duration, error) {
+	if value == "" {
+		return fallback, nil
+	}
+
+	limit, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("session.%s: %w", name, err)
+	}
+	if limit < 0 {
+		return 0, fmt.Errorf("session.%s %q must not be negative", name, value)
+	}
+
+	return limit, nil
+}
+
+// sweep drops what has expired from the in-memory stores: an entry nobody presents again is otherwise kept until a restart.
+func sweep(ctx context.Context, interval time.Duration, stores ...interface{ CleanUp() }) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for _, store := range stores {
+				store.CleanUp()
+			}
+		}
+	}
+}
+
 type config struct {
 	BaseUrl    string             `json:"baseUrl"`
 	Clients    []oidc.Client      `json:"clients"`
 	Users      *user.Config       `json:"users,omitempty"`
 	Token      *tokenstore.Config `json:"token,omitempty"`
+	Session    sessionConfig      `json:"session"`
 	SigningKey struct {
 		FilePath          string `json:"filePath,omitempty"`
 		GenerateIfMissing bool   `json:"generateIfMissing,omitempty"`
@@ -229,6 +305,11 @@ func main() {
 		slog.Error("invalid config", "error", err)
 		os.Exit(1)
 	}
+	limits, err := cfg.Session.limits()
+	if err != nil {
+		slog.Error("invalid config", "error", err)
+		os.Exit(1)
+	}
 
 	oidcConfig := oidc.Config{
 		BaseUrl:           cfg.BaseUrl,
@@ -249,10 +330,15 @@ func main() {
 		os.Exit(1)
 	}
 
-	routesCfg := baseRoutesConfig(cfg.BaseUrl)
+	if limits.AbsoluteTTL != 0 && o.IDTokenTTL() > limits.AbsoluteTTL {
+		slog.Warn("the ID token outlives the session; relying parties accept it until it expires",
+			"id_token_ttl", o.IDTokenTTL().String(), "session_absolute_ttl", limits.AbsoluteTTL.String())
+	}
+
+	routesCfg := baseRoutesConfig(cfg.BaseUrl, limits.cookie)
 	pathPrefix := routesCfg.PathPrefix
 	routesCfg.Oidc = o
-	routesCfg.Session = session.New()
+	routesCfg.Session = session.New(limits.Config)
 	routesCfg.User = u
 	routesCfg.CodeStore = codestore.New()
 	routesCfg.TokenStore = tokenstore.New(*cfg.Token)
@@ -262,6 +348,8 @@ func main() {
 		slog.Error("failed to create routes", "error", err)
 		os.Exit(1)
 	}
+
+	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore)
 
 	srv := newServer(newMux(r, pathPrefix, u))
 
@@ -273,14 +361,16 @@ func main() {
 }
 
 // baseRoutesConfig is the part of the routes configuration that follows from
-// baseUrl, which Validate has already parsed; the caller adds the stores.
-func baseRoutesConfig(baseUrl string) routes.Config {
+// the configuration: baseUrl, which Validate has already parsed, and the
+// session cookie's lifetime; the caller adds the stores.
+func baseRoutesConfig(baseUrl string, cookieTTL time.Duration) routes.Config {
 	parsed, _ := url.Parse(baseUrl)
 	return routes.Config{
 		BaseURL:    baseUrl,
 		PathPrefix: parsed.Path,
 		// url.Parse lowercases the scheme, so "HTTPS://" counts as https too.
 		SecureCookies: parsed.Scheme == "https",
+		CookieTTL:     cookieTTL,
 	}
 }
 

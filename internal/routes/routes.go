@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
@@ -41,6 +42,7 @@ type Config struct {
 	BaseURL       string
 	PathPrefix    string
 	SecureCookies bool
+	CookieTTL     time.Duration
 }
 
 type Routes struct {
@@ -54,6 +56,7 @@ type Routes struct {
 	baseURL       string
 	prefix        string
 	secureCookies bool
+	cookieTTL     time.Duration
 	csrfKey       []byte
 	// deviceKey signs the device cookie; derived from the signing key, it
 	// survives a restart, unlike csrfKey, whose sessions do not.
@@ -115,6 +118,7 @@ func New(config Config) (*Routes, error) {
 		baseURL:       config.BaseURL,
 		prefix:        config.PathPrefix,
 		secureCookies: config.SecureCookies,
+		cookieTTL:     config.CookieTTL,
 		csrfKey:       generateCSRFKey(),
 		deviceKey:     config.Oidc.DeriveKey("device-cookie"),
 		logins:        newLimiter(),

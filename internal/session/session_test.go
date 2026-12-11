@@ -17,10 +17,11 @@ package session
 import (
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestCreateGetDelete(t *testing.T) {
-	s := New()
+	s := New(Config{})
 
 	id := s.Create("user-1")
 	if id == "" {
@@ -45,7 +46,7 @@ func TestCreateGetDelete(t *testing.T) {
 }
 
 func TestDeleteUserSessions(t *testing.T) {
-	s := New()
+	s := New(Config{})
 
 	a1 := s.Create("alice")
 	a2 := s.Create("alice")
@@ -68,7 +69,7 @@ func TestDeleteUserSessions(t *testing.T) {
 // detector (go test -race) catches unsynchronized map access, which in Go
 // panics with "concurrent map read and map write" at runtime.
 func TestConcurrentAccess(_ *testing.T) {
-	s := New()
+	s := New(Config{})
 
 	const workers = 50
 	var wg sync.WaitGroup
@@ -79,10 +80,66 @@ func TestConcurrentAccess(_ *testing.T) {
 			for j := 0; j < 100; j++ {
 				id := s.Create("user")
 				_, _ = s.Get(id)
+				s.CleanUp()
 				s.DeleteUserSessions("user")
 				s.Delete(id)
 			}
 		}()
 	}
 	wg.Wait()
+}
+
+func TestGet_SessionLifetime(t *testing.T) {
+	const idle, absolute = time.Hour, 3 * time.Hour
+
+	tests := []struct {
+		name string
+		cfg  Config
+		// the session is used after each of these waits; the last use is the one checked
+		waits   []time.Duration
+		wantErr bool
+	}{
+		{"unlimited by default", Config{}, []time.Duration{1000 * time.Hour}, false},
+		{"used within the idle limit", Config{IdleTTL: idle}, []time.Duration{idle}, false},
+		{"unused for longer than the idle limit", Config{IdleTTL: idle}, []time.Duration{idle + time.Second}, true},
+		{"every use restarts the idle limit", Config{IdleTTL: idle}, []time.Duration{idle, idle}, false},
+		{"within the absolute limit", Config{AbsoluteTTL: absolute}, []time.Duration{absolute}, false},
+		{"past the absolute limit", Config{AbsoluteTTL: absolute}, []time.Duration{absolute + time.Second}, true},
+		{"use does not extend the absolute limit", Config{IdleTTL: idle, AbsoluteTTL: absolute}, []time.Duration{idle, idle, idle, time.Second}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Unix(1_700_000_000, 0)
+			s := New(tt.cfg)
+			s.now = func() time.Time { return now }
+			id := s.Create("user")
+
+			var err error
+			for _, wait := range tt.waits {
+				now = now.Add(wait)
+				_, err = s.Get(id)
+			}
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Get err = %v, wantErr %t", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestCleanUp_DropsOnlyExpiredSessions(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s := New(Config{AbsoluteTTL: time.Hour})
+	s.now = func() time.Time { return now }
+	s.Create("user")
+	now = now.Add(2 * time.Hour)
+	live := s.Create("user")
+
+	s.CleanUp()
+
+	if len(s.sessions) != 1 {
+		t.Errorf("%d sessions kept, want only the live one", len(s.sessions))
+	}
+	if _, err := s.Get(live); err != nil {
+		t.Errorf("the live session was dropped: %v", err)
+	}
 }

@@ -15,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -155,9 +156,9 @@ func newTestMuxWithUsers(t *testing.T, baseUrl string, u *user.User) http.Handle
 		t.Fatalf("oidc.New: %v", err)
 	}
 
-	cfg := baseRoutesConfig(baseUrl)
+	cfg := baseRoutesConfig(baseUrl, defaultCookieTTL)
 	cfg.Oidc = o
-	cfg.Session = session.New()
+	cfg.Session = session.New(session.Config{})
 	cfg.User = u
 	cfg.CodeStore = codestore.New()
 	cfg.TokenStore = tokenstore.New(tokenstore.Config{TTL: time.Hour})
@@ -221,6 +222,9 @@ func TestSecureCookieFromScheme(t *testing.T) {
 			}
 			if session.Secure != tc.wantSecure {
 				t.Errorf("session cookie Secure = %v, want %v", session.Secure, tc.wantSecure)
+			}
+			if want := int(defaultCookieTTL.Seconds()); session.MaxAge != want {
+				t.Errorf("session cookie Max-Age = %d, want %d", session.MaxAge, want)
 			}
 		})
 	}
@@ -486,5 +490,54 @@ func TestResponseHeaders(t *testing.T) {
 				t.Errorf("Cache-Control = %q (status %d), want no-store %v", h.Get("Cache-Control"), rec.Code, tc.wantNoStore)
 			}
 		})
+	}
+}
+
+func TestSessionLimits(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+
+	tests := []struct {
+		name    string
+		cfg     sessionConfig
+		want    sessionLimits
+		wantErr bool
+	}{
+		{"a week by default", sessionConfig{}, sessionLimits{cookie: week, Config: session.Config{AbsoluteTTL: week}}, false},
+		{"the absolute limit follows the cookie", sessionConfig{CookieTTL: "2h"}, sessionLimits{cookie: 2 * time.Hour, Config: session.Config{AbsoluteTTL: 2 * time.Hour}}, false},
+		{"zero disables a limit", sessionConfig{IdleTTL: "0", AbsoluteTTL: "0"}, sessionLimits{cookie: week}, false},
+		{"each limit set", sessionConfig{CookieTTL: "8h", IdleTTL: "30m", AbsoluteTTL: "12h"}, sessionLimits{cookie: 8 * time.Hour, Config: session.Config{IdleTTL: 30 * time.Minute, AbsoluteTTL: 12 * time.Hour}}, false},
+		{"a cookie shorter than a second", sessionConfig{CookieTTL: "500ms"}, sessionLimits{}, true},
+		{"a negative limit", sessionConfig{IdleTTL: "-1h"}, sessionLimits{}, true},
+		{"not a Go duration", sessionConfig{AbsoluteTTL: "7d"}, sessionLimits{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.cfg.limits()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("limits() err = %v, wantErr %t", err, tt.wantErr)
+			}
+			if err == nil && got != tt.want {
+				t.Errorf("limits() = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+type cleanUpFunc func()
+
+func (f cleanUpFunc) CleanUp() { f() }
+
+func TestSweep_SweepsUntilTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	swept := false
+
+	sweep(ctx, time.Millisecond, cleanUpFunc(func() {
+		swept = true
+		cancel()
+	}))
+
+	if !swept {
+		t.Error("the store was not swept")
 	}
 }

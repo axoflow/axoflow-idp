@@ -55,6 +55,23 @@ that has none. An authorization code is redeemed only by the client it was
 issued to, with the `redirect_uri` it was issued for, and `/revoke` records a
 token only for the client it was issued to.
 
+## Sessions
+
+The `session` block of the configuration bounds a sign-in. Each value is a Go
+duration string such as `"168h"` (`"7d"` is not one).
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `cookieTTL` | how long the browser keeps the session cookie | `168h` |
+| `idleTTL` | ends a session not used for this long | never |
+| `absoluteTTL` | ends a session this long after the sign-in, used or not | the `cookieTTL` |
+
+`"0"` turns `idleTTL` or `absoluteTTL` off. Shortening the session does not
+shorten an ID token that is already out: relying parties accept it until it
+expires, so the IdP warns at start when the ID token outlives `absoluteTTL`.
+
+Expired sessions and authorization codes are dropped from memory once an hour.
+
 ## Request handling
 
 - Requests above 64 KiB (headers or body) are refused. The server times out a
