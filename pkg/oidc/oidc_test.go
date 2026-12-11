@@ -174,6 +174,42 @@ func TestValidateTokenRequest_ExactRedirect(t *testing.T) {
 	}
 }
 
+func TestRefreshTokensSetting(t *testing.T) {
+	o := newTestOidc(t, []Client{{Id: "app", RedirectUri: "https://app.example.com/cb", ClientSecret: "secret"}})
+	req := TokenRequest{GrantType: "refresh_token", ClientID: "app", ClientSecret: "secret", RefreshToken: "token"}
+	empty := req
+	empty.RefreshToken = ""
+
+	tests := map[string]struct {
+		enabled bool
+		req     TokenRequest
+		want    error
+	}{
+		"on":                          {true, req, nil},
+		"on, without a refresh_token": {true, empty, ErrInvalidRequest},
+		"off":                         {false, req, ErrUnsupportedGrantType},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			o.refreshTokens = tt.enabled
+
+			if err := o.ValidateTokenRequest(tt.req); err != tt.want {
+				t.Errorf("ValidateTokenRequest = %v, want %v", err, tt.want)
+			}
+			if got := o.GrantsRefresh("openid offline_access"); got != tt.enabled {
+				t.Errorf("GrantsRefresh = %t, want %t", got, tt.enabled)
+			}
+			if got := slices.Contains(o.GetOpenIDProviderMetadata().ScopesSupported, "offline_access"); got != tt.enabled {
+				t.Errorf("offline_access advertised = %t, want %t", got, tt.enabled)
+			}
+		})
+	}
+
+	if o.GrantsRefresh("openid") {
+		t.Error("a request without offline_access is granted a refresh token")
+	}
+}
+
 func newSignedOidc(t *testing.T, cfg Config) *Oidc {
 	t.Helper()
 	cfg.Keychain = keychain.New()

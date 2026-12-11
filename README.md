@@ -59,6 +59,37 @@ PKCE (RFC 7636) is supported with the `S256` method only. A code issued for a
 `code_challenge` is redeemed only with the matching `code_verifier`, and a
 `code_verifier` sent for a code issued without a challenge is refused.
 
+## Refresh tokens
+
+Refresh tokens are off unless the `refreshTokens` block of the configuration
+has `"enabled": true`. With them on, a client that asks for the
+`offline_access` scope gets a `refresh_token` next to its ID token, and trades
+it at `/token` (`grant_type=refresh_token`) for a new ID token and a new
+refresh token. Discovery lists `offline_access` only when they are on.
+
+| Key | Meaning | Default |
+| --- | --- | --- |
+| `enabled` | turns refresh tokens on | `false` |
+| `idleTTL` | a token not used for this long expires | `168h` |
+| `absoluteTTL` | no sign-in is refreshed for longer than this | `720h` |
+
+The two limits are Go duration strings, as in the `session` block, and
+neither can be `"0"`. A refresh token outlives the session it came from:
+`absoluteTTL` here is what bounds it, not the one of the session.
+
+- Every refresh replaces the token. Using a replaced token again revokes all
+  the tokens that descend from the same sign-in, except within 10 seconds of
+  the refresh, when it returns the same replacement, so two requests that
+  race do not sign the user out. Both cases are logged.
+- There is no consent step. Every client is configured by the operator, so a
+  client that asks for `offline_access` gets a refresh token through a session
+  the user already has, without a prompt.
+- Signing out, a password change or a password reset revokes all the refresh
+  tokens of the user. `/revoke` with a refresh token revokes the tokens of
+  that sign-in.
+- The tokens are kept in memory: a restart signs everyone out at their next
+  refresh.
+
 ## Sessions
 
 The `session` block of the configuration bounds a sign-in. Each value is a Go
@@ -74,7 +105,8 @@ duration string such as `"168h"` (`"7d"` is not one).
 shorten an ID token that is already out: relying parties accept it until it
 expires, so the IdP warns at start when the ID token outlives `absoluteTTL`.
 
-Expired sessions and authorization codes are dropped from memory once an hour.
+Expired sessions, authorization codes and refresh tokens are dropped from
+memory once an hour.
 
 ## Request handling
 

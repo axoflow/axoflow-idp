@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/pkg/oidc"
 	"github.com/axoflow/axoflow-idp/pkg/user"
 	"github.com/go-jose/go-jose/v4"
@@ -175,7 +176,11 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri, authReq.CodeChallenge)
+	var refreshFor string
+	if r.oidc.GrantsRefresh(authReq.Scope) {
+		refreshFor = user.ID
+	}
+	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri, authReq.CodeChallenge, refreshFor)
 	params := url.Values{"code": {code}}
 	if authReq.State != "" {
 		params.Set("state", authReq.State)
@@ -217,6 +222,7 @@ func (r *Routes) OidcToken(res http.ResponseWriter, req *http.Request) {
 			RedirectUri:  req.Form.Get("redirect_uri"),
 			Code:         req.Form.Get("code"),
 			CodeVerifier: req.Form.Get("code_verifier"),
+			RefreshToken: req.Form.Get("refresh_token"),
 		}
 	default:
 		res.Header().Add("allow", http.MethodPost)
@@ -229,23 +235,61 @@ func (r *Routes) OidcToken(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if tokenRequest.GrantType == "refresh_token" {
+		r.refreshGrant(res, tokenRequest)
+		return
+	}
+
 	// a wrong client, redirect_uri or code_verifier still spends the code (RFC 6749 §4.1.2)
-	id_token, err := r.store.Pop(tokenRequest.Code, tokenRequest.ClientID, tokenRequest.RedirectUri, tokenRequest.CodeChallenge())
+	id_token, refreshFor, err := r.store.Pop(tokenRequest.Code, tokenRequest.ClientID, tokenRequest.RedirectUri, tokenRequest.CodeChallenge())
 	if err != nil {
 		writeTokenError(res, oidc.ErrInvalidGrant)
 		return
 	}
 
+	var refreshToken string
+	if refreshFor != "" {
+		refreshToken = r.refreshStore.Issue(refreshstore.Grant{UserID: refreshFor, ClientID: tokenRequest.ClientID})
+	}
+	r.writeTokens(res, id_token, refreshToken)
+}
+
+func (r *Routes) refreshGrant(res http.ResponseWriter, tokenRequest oidc.TokenRequest) {
+	grant, refreshToken, ok := r.refreshStore.Rotate(tokenRequest.RefreshToken, tokenRequest.ClientID)
+	if !ok {
+		writeTokenError(res, oidc.ErrInvalidGrant)
+		return
+	}
+
+	// read again, so a deleted user is cut off and a changed one gets the current claims
+	u, ok := r.user.Get(grant.UserID)
+	if !ok {
+		writeTokenError(res, oidc.ErrInvalidGrant)
+		return
+	}
+
+	idToken, err := r.oidc.GenerateIDToken(u, grant.ClientID, "")
+	if err != nil {
+		http.Error(res, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	r.writeTokens(res, idToken, refreshToken)
+}
+
+func (r *Routes) writeTokens(res http.ResponseWriter, idToken, refreshToken string) {
 	body := struct {
-		IDToken     string `json:"id_token"`
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int    `json:"expires_in"`
-		TokenType   string `json:"token_type"`
+		IDToken      string `json:"id_token"`
+		AccessToken  string `json:"access_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		TokenType    string `json:"token_type"`
+		RefreshToken string `json:"refresh_token,omitempty"`
 	}{
-		IDToken:     id_token,
-		AccessToken: id_token,
-		ExpiresIn:   int(r.oidc.IDTokenTTL().Seconds()),
-		TokenType:   "Bearer",
+		IDToken:      idToken,
+		AccessToken:  idToken,
+		ExpiresIn:    int(r.oidc.IDTokenTTL().Seconds()),
+		TokenType:    "Bearer",
+		RefreshToken: refreshToken,
 	}
 
 	body_json, err := json.Marshal(body)
@@ -286,6 +330,11 @@ func (r *Routes) OidcRevoke(res http.ResponseWriter, req *http.Request) {
 			writeTokenError(res, err)
 			return
 		}
+		res.WriteHeader(http.StatusOK)
+		return
+	}
+
+	if r.refreshStore.Revoke(revocationRequest.Token, revocationRequest.ClientID) {
 		res.WriteHeader(http.StatusOK)
 		return
 	}

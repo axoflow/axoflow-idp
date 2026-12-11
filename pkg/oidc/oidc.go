@@ -82,7 +82,8 @@ type Oidc struct {
 	signer     jose.Signer
 	idTokenTTL time.Duration
 	// keySecret is the SHA-256 of the signing key, the root of DeriveKey.
-	keySecret [sha256.Size]byte
+	keySecret     [sha256.Size]byte
+	refreshTokens bool
 }
 
 type Config struct {
@@ -91,6 +92,7 @@ type Config struct {
 	Keychain          *keychain.Keychain
 	SigningKeyPath    string
 	GenerateIfMissing bool
+	RefreshTokens     bool
 }
 
 func New(cfg Config) (*Oidc, error) {
@@ -150,12 +152,13 @@ func New(cfg Config) (*Oidc, error) {
 	}
 
 	return &Oidc{
-		baseUrl:    cfg.BaseUrl,
-		clients:    cfg.Clients,
-		keychain:   cfg.Keychain,
-		signer:     signer,
-		idTokenTTL: defaultIDTokenTTL,
-		keySecret:  sha256.Sum256(der),
+		baseUrl:       cfg.BaseUrl,
+		clients:       cfg.Clients,
+		keychain:      cfg.Keychain,
+		signer:        signer,
+		idTokenTTL:    defaultIDTokenTTL,
+		refreshTokens: cfg.RefreshTokens,
+		keySecret:     sha256.Sum256(der),
 	}, nil
 }
 
@@ -262,6 +265,11 @@ type OpenIDProviderMetadata struct {
 }
 
 func (o *Oidc) GetOpenIDProviderMetadata() OpenIDProviderMetadata {
+	scopes := []string{"openid", "profile", "email"}
+	if o.refreshTokens {
+		scopes = append(scopes, "offline_access")
+	}
+
 	return OpenIDProviderMetadata{
 		Issuer:                o.baseUrl,
 		AuthorizationEndpoint: o.baseUrl + "/oidc/auth",
@@ -275,11 +283,7 @@ func (o *Oidc) GetOpenIDProviderMetadata() OpenIDProviderMetadata {
 		CodeChallengeMethodsSupported: []string{
 			codeChallengeMethodS256,
 		},
-		ScopesSupported: []string{
-			"openid",
-			"profile",
-			"email",
-		},
+		ScopesSupported: scopes,
 		SubjectTypesSupported: []string{
 			"public",
 		},
@@ -390,6 +394,7 @@ type TokenRequest struct {
 	RedirectUri  string
 	Code         string
 	CodeVerifier string
+	RefreshToken string
 }
 
 // CodeChallenge is the S256 code_challenge of the request's code_verifier (RFC 7636 §4.6), empty without one.
@@ -424,8 +429,14 @@ var (
 	ErrUnsupportedGrantType = errors.New("unsupported_grant_type")
 )
 
+// GrantsRefresh reports whether an authentication request with this scope gets a refresh token.
+func (o *Oidc) GrantsRefresh(scope string) bool {
+	return o.refreshTokens && slices.Contains(strings.Fields(scope), "offline_access")
+}
+
 func (o *Oidc) ValidateTokenRequest(req TokenRequest) error {
-	if req.GrantType != "authorization_code" {
+	refresh := o.refreshTokens && req.GrantType == "refresh_token"
+	if req.GrantType != "authorization_code" && !refresh {
 		return ErrUnsupportedGrantType
 	}
 
@@ -436,6 +447,14 @@ func (o *Oidc) ValidateTokenRequest(req TokenRequest) error {
 
 	if !client.authenticates(req.ClientSecret) {
 		return ErrInvalidClient
+	}
+
+	if refresh {
+		if req.RefreshToken == "" {
+			return ErrInvalidRequest
+		}
+
+		return nil
 	}
 
 	if !client.allowsRedirect(req.RedirectUri) {

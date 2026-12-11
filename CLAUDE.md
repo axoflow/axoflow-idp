@@ -55,6 +55,7 @@ internal/session/        # in-memory session store
 internal/resettoken/     # single-use password-reset tokens
 internal/codestore/      # OIDC authorization codes
 internal/tokenstore/     # OIDC token revocation list
+internal/refreshstore/   # rotating refresh tokens (off unless `refreshTokens` is set)
 pkg/user/                # user database (users.json), password hashing, admin ops
 pkg/oidc/                # OIDC provider, JWKS, signing
 pkg/keychain/            # signing-key storage

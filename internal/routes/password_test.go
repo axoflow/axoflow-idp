@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/axoflow/axoflow-idp/internal/codestore"
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
 	"github.com/axoflow/axoflow-idp/internal/session"
 	"github.com/axoflow/axoflow-idp/pkg/user"
@@ -67,6 +69,8 @@ func newTestRoutes(t *testing.T, static bool) *Routes {
 		session:      session.New(session.Config{}),
 		user:         u,
 		template:     tpl,
+		store:        codestore.New(),
+		refreshStore: refreshstore.New(refreshstore.Config{IdleTTL: time.Hour, AbsoluteTTL: time.Hour}),
 		resetTokens:  resettoken.New(time.Hour),
 		baseURL:      "https://idp.example.com",
 		csrfKey:      generateCSRFKey(),
@@ -82,6 +86,16 @@ func (r *Routes) authed(userID string) (*http.Cookie, string) {
 }
 
 // --- ChangePassword (flow A) ---
+
+// issueRefreshToken returns whether the token it issued to userID has been revoked since.
+func issueRefreshToken(r *Routes, userID string) (revoked func() bool) {
+	token := r.refreshStore.Issue(refreshstore.Grant{UserID: userID, ClientID: "app"})
+
+	return func() bool {
+		_, _, ok := r.refreshStore.Rotate(token, "app")
+		return !ok
+	}
+}
 
 func TestChangePassword_RequiresLogin(t *testing.T) {
 	r := newTestRoutes(t, false)
@@ -140,6 +154,7 @@ func TestChangePassword_Success(t *testing.T) {
 	cookie, csrf := r.authed("bob")
 	// A second device/session that must be invalidated.
 	otherSession := r.session.Create("bob")
+	refreshTokenRevoked := issueRefreshToken(r, "bob")
 
 	form := url.Values{"current_password": {"bobpass1"}, "new_password": {"newsecret"}, "csrf_token": {csrf}}
 	req := httptest.NewRequest(http.MethodPost, "/password", strings.NewReader(form.Encode()))
@@ -157,6 +172,9 @@ func TestChangePassword_Success(t *testing.T) {
 	}
 	if _, err := r.session.Get(otherSession); err == nil {
 		t.Error("other sessions should have been invalidated")
+	}
+	if !refreshTokenRevoked() {
+		t.Error("refresh tokens should have been revoked")
 	}
 	if cookies := rec.Result().Cookies(); len(cookies) == 0 || cookies[0].Name != "session" {
 		t.Error("a fresh session cookie should be set")
@@ -309,6 +327,7 @@ func TestAdminResetPassword_InvalidatesTargetSessions(t *testing.T) {
 	cookie, csrf := r.authed("admin1")
 	// bob has an active session that the admin reset must invalidate.
 	bobSession := r.session.Create("bob")
+	refreshTokenRevoked := issueRefreshToken(r, "bob")
 
 	form := url.Values{"user_id": {"bob"}, "new_password": {"newpass12"}, "csrf_token": {csrf}}
 	req := httptest.NewRequest(http.MethodPost, "/admin/users/reset-password", strings.NewReader(form.Encode()))
@@ -326,6 +345,9 @@ func TestAdminResetPassword_InvalidatesTargetSessions(t *testing.T) {
 	}
 	if _, err := r.session.Get(bobSession); err == nil {
 		t.Error("target user sessions should be invalidated after admin reset")
+	}
+	if !refreshTokenRevoked() {
+		t.Error("target user refresh tokens should be revoked after admin reset")
 	}
 }
 
@@ -414,6 +436,7 @@ func TestSetPassword_Success(t *testing.T) {
 	r := newTestRoutes(t, false)
 	tok, _ := r.resetTokens.Create("bob")
 	existing := r.session.Create("bob") // should be invalidated
+	refreshTokenRevoked := issueRefreshToken(r, "bob")
 
 	form := url.Values{"token": {tok}, "new_password": {"freshpass"}}
 	req := httptest.NewRequest(http.MethodPost, "/set-password", strings.NewReader(form.Encode()))
@@ -439,6 +462,9 @@ func TestSetPassword_Success(t *testing.T) {
 	}
 	if _, err := r.session.Get(existing); err == nil {
 		t.Error("existing sessions should be invalidated")
+	}
+	if !refreshTokenRevoked() {
+		t.Error("refresh tokens should be revoked")
 	}
 }
 
