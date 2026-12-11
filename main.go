@@ -319,6 +319,7 @@ func main() {
 		Keychain:          keychain.New(),
 		SigningKeyPath:    cfg.SigningKey.FilePath,
 		GenerateIfMissing: cfg.SigningKey.GenerateIfMissing,
+		RefreshTokens:     cfg.RefreshTokens,
 	}
 	o, err := oidc.New(oidcConfig)
 	if err != nil {
@@ -344,9 +345,7 @@ func main() {
 	routesCfg.User = u
 	routesCfg.CodeStore = codestore.New()
 	routesCfg.TokenStore = tokenstore.New(*cfg.Token)
-	if cfg.RefreshTokens {
-		routesCfg.RefreshStore = refreshstore.New()
-	}
+	routesCfg.RefreshStore = refreshstore.New()
 	routesCfg.ResetTokens = resettoken.New(passwordResetLinkTTL)
 	r, err := routes.New(routesCfg)
 	if err != nil {

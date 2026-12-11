@@ -73,6 +73,16 @@ func testSigningKeyPath(t *testing.T) string {
 // codestore, plus a session cookie for the seeded "bob" user.
 func newOidcTestRoutes(t *testing.T) (*Routes, *http.Cookie) {
 	t.Helper()
+	return newOidcRoutes(t, false)
+}
+
+func newRefreshTestRoutes(t *testing.T) (*Routes, *http.Cookie) {
+	t.Helper()
+	return newOidcRoutes(t, true)
+}
+
+func newOidcRoutes(t *testing.T, refreshTokens bool) (*Routes, *http.Cookie) {
+	t.Helper()
 	r := newTestRoutes(t, false)
 
 	o, err := oidc.New(oidc.Config{
@@ -80,12 +90,12 @@ func newOidcTestRoutes(t *testing.T) (*Routes, *http.Cookie) {
 		Clients:        []oidc.Client{{Id: "app", RedirectUri: testRedirectURI, ClientSecret: "s"}},
 		Keychain:       keychain.New(),
 		SigningKeyPath: testSigningKeyPath(t),
+		RefreshTokens:  refreshTokens,
 	})
 	if err != nil {
 		t.Fatalf("oidc.New: %v", err)
 	}
 	r.oidc = o
-	r.store = codestore.New()
 
 	cookie := &http.Cookie{Name: "session", Value: r.session.Create("bob")}
 	return r, cookie
@@ -242,7 +252,11 @@ func newTokenTestRoutes(t *testing.T) *Routes {
 	if err != nil {
 		t.Fatalf("oidc.New: %v", err)
 	}
-	return &Routes{oidc: o, store: codestore.New()}
+	return &Routes{
+		oidc:         o,
+		store:        codestore.New(),
+		refreshStore: refreshstore.New(),
+	}
 }
 
 func postToken(t *testing.T, r *Routes, form url.Values) *httptest.ResponseRecorder {
@@ -474,10 +488,7 @@ func TestOidcToken_RefreshTokenNeedsOfflineAccess(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			r, cookie := newOidcTestRoutes(t)
-			if tt.enabled {
-				r.refreshStore = refreshstore.New()
-			}
+			r, cookie := newOidcRoutes(t, tt.enabled)
 
 			idToken, refreshToken := tokens(t, redeemCode(t, r, authorizeCode(t, r, cookie, tt.scope)))
 			if idToken == "" {
@@ -491,8 +502,7 @@ func TestOidcToken_RefreshTokenNeedsOfflineAccess(t *testing.T) {
 }
 
 func TestOidcToken_RefreshGrant(t *testing.T) {
-	r, cookie := newOidcTestRoutes(t)
-	r.refreshStore = refreshstore.New()
+	r, cookie := newRefreshTestRoutes(t)
 	_, first := tokens(t, redeemCode(t, r, authorizeCode(t, r, cookie, "openid offline_access")))
 
 	rec := refresh(t, r, first)
@@ -513,8 +523,7 @@ func TestOidcToken_RefreshGrant(t *testing.T) {
 }
 
 func TestOidcToken_CodeFromBeforeAPasswordChangeGetsNoRefreshToken(t *testing.T) {
-	r, cookie := newOidcTestRoutes(t)
-	r.refreshStore = refreshstore.New()
+	r, cookie := newRefreshTestRoutes(t)
 	code := authorizeCode(t, r, cookie, "openid offline_access")
 
 	r.signOutEverywhere("bob")
@@ -530,27 +539,28 @@ func TestOidcToken_RefreshGrantRefused(t *testing.T) {
 		t.Errorf("refresh tokens disabled: body = %q, want unsupported_grant_type", rec.Body.String())
 	}
 
-	r.refreshStore = refreshstore.New()
+	r, _ = newRefreshTestRoutes(t)
 	tests := []struct {
 		name  string
 		token string
+		want  string
 	}{
-		{"an unknown token", "unknown"},
-		{"the token of a deleted user", r.refreshStore.Issue(refreshstore.Grant{UserID: "gone", ClientID: "app"})},
+		{"no token", "", "invalid_request"},
+		{"an unknown token", "unknown", "invalid_grant"},
+		{"the token of a deleted user", r.refreshStore.Issue(refreshstore.Grant{UserID: "gone", ClientID: "app"}), "invalid_grant"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := refresh(t, r, tt.token)
-			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_grant") {
-				t.Errorf("status %d, body %q, want 400 invalid_grant", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), tt.want) {
+				t.Errorf("status %d, body %q, want 400 %s", rec.Code, rec.Body.String(), tt.want)
 			}
 		})
 	}
 }
 
 func TestOidcRevoke_RefreshToken(t *testing.T) {
-	r, _ := newOidcTestRoutes(t)
-	r.refreshStore = refreshstore.New()
+	r, _ := newRefreshTestRoutes(t)
 	token := r.refreshStore.Issue(refreshstore.Grant{UserID: "bob", ClientID: "app"})
 
 	req := httptest.NewRequest(http.MethodPost, "/revoke", strings.NewReader(url.Values{

@@ -39,7 +39,7 @@ type Config struct {
 	User          *user.User
 	CodeStore     *codestore.CodeStore
 	TokenStore    *tokenstore.TokenStore
-	RefreshStore  *refreshstore.Store // nil unless refresh tokens are enabled
+	RefreshStore  *refreshstore.Store
 	ResetTokens   *resettoken.Store
 	BaseURL       string
 	PathPrefix    string
@@ -133,11 +133,9 @@ func New(config Config) (*Routes, error) {
 // signOutEverywhere ends what a user holds once their password has changed.
 func (r *Routes) signOutEverywhere(userID string) {
 	r.session.DeleteUserSessions(userID)
-	if r.refreshStore != nil {
-		// a code on its way to /token would otherwise start a family after the revocation
-		r.store.DropRefresh(userID)
-		r.refreshStore.RevokeUser(userID)
-	}
+	// a code on its way to /token would otherwise start a family after the revocation
+	r.store.DropRefresh(userID)
+	r.refreshStore.RevokeUser(userID)
 }
 
 // findTemplatesDir locates the HTML templates directory. It checks, in order:

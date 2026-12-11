@@ -69,6 +69,8 @@ func newTestRoutes(t *testing.T, static bool) *Routes {
 		session:      session.New(session.Config{}),
 		user:         u,
 		template:     tpl,
+		store:        codestore.New(),
+		refreshStore: refreshstore.New(),
 		resetTokens:  resettoken.New(time.Hour),
 		baseURL:      "https://idp.example.com",
 		csrfKey:      generateCSRFKey(),
@@ -85,10 +87,8 @@ func (r *Routes) authed(userID string) (*http.Cookie, string) {
 
 // --- ChangePassword (flow A) ---
 
-// issueRefreshToken turns refresh tokens on, and returns whether the one it issued to userID has been revoked since.
+// issueRefreshToken returns whether the token it issued to userID has been revoked since.
 func issueRefreshToken(r *Routes, userID string) (revoked func() bool) {
-	r.store = codestore.New()
-	r.refreshStore = refreshstore.New()
 	token := r.refreshStore.Issue(refreshstore.Grant{UserID: userID, ClientID: "app"})
 
 	return func() bool {

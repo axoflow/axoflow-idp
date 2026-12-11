@@ -65,6 +65,7 @@ Refresh tokens are off unless the configuration has `"refreshTokens": true`.
 With them on, a client that asks for the `offline_access` scope gets a
 `refresh_token` next to its ID token, and trades it at `/token`
 (`grant_type=refresh_token`) for a new ID token and a new refresh token.
+Discovery lists `offline_access` only when they are on.
 
 - Every refresh replaces the token. Using a replaced token again revokes all
   the tokens that descend from the same sign-in, except within 10 seconds of
@@ -72,6 +73,9 @@ With them on, a client that asks for the `offline_access` scope gets a
   race do not sign the user out.
 - A token not used for 7 days expires, and no sign-in is refreshed for longer
   than 30 days.
+- There is no consent step. Every client is configured by the operator, so a
+  client that asks for `offline_access` gets a refresh token through a session
+  the user already has, without a prompt.
 - A password change or reset revokes the user's refresh tokens. `/revoke`
   with a refresh token revokes all the tokens of that sign-in.
 - The tokens are kept in memory: a restart signs everyone out at their next

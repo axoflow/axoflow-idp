@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/axoflow/axoflow-idp/internal/refreshstore"
@@ -178,7 +177,7 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 	}
 
 	var refreshFor string
-	if r.refreshStore != nil && slices.Contains(strings.Fields(authReq.Scope), "offline_access") {
+	if r.oidc.GrantsRefresh(authReq.Scope) {
 		refreshFor = user.ID
 	}
 	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri, authReq.CodeChallenge, refreshFor)
@@ -256,11 +255,6 @@ func (r *Routes) OidcToken(res http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Routes) refreshGrant(res http.ResponseWriter, tokenRequest oidc.TokenRequest) {
-	if r.refreshStore == nil {
-		writeTokenError(res, oidc.ErrUnsupportedGrantType)
-		return
-	}
-
 	grant, refreshToken, ok := r.refreshStore.Rotate(tokenRequest.RefreshToken, tokenRequest.ClientID)
 	if !ok {
 		writeTokenError(res, oidc.ErrInvalidGrant)
@@ -340,7 +334,7 @@ func (r *Routes) OidcRevoke(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if r.refreshStore != nil && r.refreshStore.Revoke(revocationRequest.Token, revocationRequest.ClientID) {
+	if r.refreshStore.Revoke(revocationRequest.Token, revocationRequest.ClientID) {
 		res.WriteHeader(http.StatusOK)
 		return
 	}

@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
+	"github.com/axoflow/axoflow-idp/internal/refreshstore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
 	"github.com/axoflow/axoflow-idp/internal/routes"
 	"github.com/axoflow/axoflow-idp/internal/session"
@@ -162,6 +163,7 @@ func newTestMuxWithUsers(t *testing.T, baseUrl string, u *user.User) http.Handle
 	cfg.User = u
 	cfg.CodeStore = codestore.New()
 	cfg.TokenStore = tokenstore.New(tokenstore.Config{TTL: time.Hour})
+	cfg.RefreshStore = refreshstore.New()
 	cfg.ResetTokens = resettoken.New(time.Hour)
 	r, err := routes.New(cfg)
 	if err != nil {
