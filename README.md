@@ -55,6 +55,10 @@ that has none. An authorization code is redeemed only by the client it was
 issued to, with the `redirect_uri` it was issued for, and `/revoke` records a
 token only for the client it was issued to.
 
+PKCE (RFC 7636) is supported with the `S256` method only. A code issued for a
+`code_challenge` is redeemed only with the matching `code_verifier`, and a
+`code_verifier` sent for a code issued without a challenge is refused.
+
 ## Sessions
 
 The `session` block of the configuration bounds a sign-in. Each value is a Go

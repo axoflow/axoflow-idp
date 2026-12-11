@@ -64,6 +64,9 @@ func authRequest(getter interface{ Get(string) string }) oidc.AuthenticationRequ
 		RedirectUri:  getter.Get("redirect_uri"),
 		Nonce:        getter.Get("nonce"),
 		State:        getter.Get("state"),
+
+		CodeChallenge:       getter.Get("code_challenge"),
+		CodeChallengeMethod: getter.Get("code_challenge_method"),
 	}
 }
 
@@ -88,8 +91,11 @@ func authRedirect(res http.ResponseWriter, req *http.Request, redirectUri string
 
 // authError redirects an authorization error back to the client, echoing the
 // request's state when present (RFC 6749 §4.1.2.1).
-func authError(res http.ResponseWriter, req *http.Request, authReq oidc.AuthenticationRequest, errCode string) {
-	params := url.Values{"error": {errCode}}
+func authError(res http.ResponseWriter, req *http.Request, authReq oidc.AuthenticationRequest, err error) {
+	params := url.Values{"error": {err.Error()}}
+	if authErr, ok := errors.AsType[oidc.AuthError](err); ok {
+		params.Set("error_description", authErr.Description)
+	}
 	if authReq.State != "" {
 		params.Set("state", authReq.State)
 	}
@@ -133,7 +139,7 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 	}
 
 	if err := r.oidc.ValidateAuthenticationRequest(authReq); err != nil {
-		authError(res, req, authReq, err.Error())
+		authError(res, req, authReq, err)
 		return
 	}
 
@@ -156,7 +162,7 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 
 	idToken, err := r.oidc.GenerateIDToken(*user, authReq.ClientID, authReq.Nonce)
 	if err != nil {
-		authError(res, req, authReq, "server_error")
+		authError(res, req, authReq, errors.New("server_error"))
 		return
 	}
 
@@ -169,7 +175,7 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri)
+	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri, authReq.CodeChallenge)
 	params := url.Values{"code": {code}}
 	if authReq.State != "" {
 		params.Set("state", authReq.State)
@@ -210,6 +216,7 @@ func (r *Routes) OidcToken(res http.ResponseWriter, req *http.Request) {
 			ClientSecret: req.Form.Get("client_secret"),
 			RedirectUri:  req.Form.Get("redirect_uri"),
 			Code:         req.Form.Get("code"),
+			CodeVerifier: req.Form.Get("code_verifier"),
 		}
 	default:
 		res.Header().Add("allow", http.MethodPost)
@@ -222,8 +229,8 @@ func (r *Routes) OidcToken(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// a wrong client or redirect_uri still spends the code (RFC 6749 §4.1.2)
-	id_token, err := r.store.Pop(tokenRequest.Code, tokenRequest.ClientID, tokenRequest.RedirectUri)
+	// a wrong client, redirect_uri or code_verifier still spends the code (RFC 6749 §4.1.2)
+	id_token, err := r.store.Pop(tokenRequest.Code, tokenRequest.ClientID, tokenRequest.RedirectUri, tokenRequest.CodeChallenge())
 	if err != nil {
 		writeTokenError(res, oidc.ErrInvalidGrant)
 		return

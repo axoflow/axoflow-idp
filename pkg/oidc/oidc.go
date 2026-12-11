@@ -19,6 +19,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +39,8 @@ const (
 	SigningKeyKid = "oidc-signing-key"
 
 	defaultIDTokenTTL = 24 * time.Hour
+
+	codeChallengeMethodS256 = "S256"
 )
 
 type Client struct {
@@ -219,6 +222,9 @@ type AuthenticationRequest struct {
 	RedirectUri  string
 	Nonce        string
 	State        string
+
+	CodeChallenge       string
+	CodeChallengeMethod string
 }
 
 type IDTokenPayload struct {
@@ -244,6 +250,7 @@ type OpenIDProviderMetadata struct {
 	AuthorizationEndpoint             string   `json:"authorization_endpoint"`
 	JWKsUri                           string   `json:"jwks_uri"`
 	ResponseTypesSupported            []string `json:"response_types_supported"`
+	CodeChallengeMethodsSupported     []string `json:"code_challenge_methods_supported"`
 	SubjectTypesSupported             []string `json:"subject_types_supported"`
 	IdTokenSigningAlgValuesSupported  []string `json:"id_token_signing_alg_values_supported"`
 	TokenURL                          string   `json:"token_endpoint"`
@@ -264,6 +271,9 @@ func (o *Oidc) GetOpenIDProviderMetadata() OpenIDProviderMetadata {
 		ResponseTypesSupported: []string{
 			"id_token",
 			"code",
+		},
+		CodeChallengeMethodsSupported: []string{
+			codeChallengeMethodS256,
 		},
 		ScopesSupported: []string{
 			"openid",
@@ -322,6 +332,16 @@ func (o *Oidc) ValidateRedirect(clientID, redirectUri string) error {
 	return nil
 }
 
+// AuthError is an authorization error that explains its code in an error_description (RFC 6749 §4.1.2.1).
+type AuthError struct {
+	Code        string
+	Description string
+}
+
+func (e AuthError) Error() string {
+	return e.Code
+}
+
 func (o *Oidc) ValidateAuthenticationRequest(req AuthenticationRequest) error {
 	if !slices.Contains(strings.Fields(req.Scope), "openid") {
 		return errors.New("invalid_scope")
@@ -329,6 +349,11 @@ func (o *Oidc) ValidateAuthenticationRequest(req AuthenticationRequest) error {
 
 	if req.ResponseType != "id_token" && req.ResponseType != "code" {
 		return errors.New("unsupported_response_type")
+	}
+
+	// an omitted method means plain (RFC 7636 §4.3), which is not supported
+	if req.CodeChallenge != "" && req.CodeChallengeMethod != codeChallengeMethodS256 {
+		return AuthError{Code: "invalid_request", Description: "code_challenge_method must be S256"}
 	}
 
 	return o.ValidateRedirect(req.ClientID, req.RedirectUri)
@@ -364,6 +389,18 @@ type TokenRequest struct {
 	ClientSecret string
 	RedirectUri  string
 	Code         string
+	CodeVerifier string
+}
+
+// CodeChallenge is the S256 code_challenge of the request's code_verifier (RFC 7636 §4.6), empty without one.
+func (r TokenRequest) CodeChallenge() string {
+	if r.CodeVerifier == "" {
+		return ""
+	}
+
+	sum := sha256.Sum256([]byte(r.CodeVerifier))
+
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 type RevocationRequest struct {
