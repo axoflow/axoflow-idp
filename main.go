@@ -116,11 +116,10 @@ func sweep(ctx context.Context, interval time.Duration, stores ...interface{ Cle
 }
 
 type config struct {
-	BaseUrl    string             `json:"baseUrl"`
-	Clients    []oidc.Client      `json:"clients"`
-	Users      *user.Config       `json:"users,omitempty"`
-	Token      *tokenstore.Config `json:"token,omitempty"`
-	Session    sessionConfig      `json:"session"`
+	BaseUrl    string        `json:"baseUrl"`
+	Clients    []oidc.Client `json:"clients"`
+	Users      *user.Config  `json:"users,omitempty"`
+	Session    sessionConfig `json:"session"`
 	SigningKey struct {
 		FilePath          string `json:"filePath,omitempty"`
 		GenerateIfMissing bool   `json:"generateIfMissing,omitempty"`
@@ -146,12 +145,6 @@ func LoadConfig() (cfg config, err error) {
 
 	if cfg.Users == nil {
 		cfg.Users = &user.Config{}
-	}
-
-	if cfg.Token == nil {
-		cfg.Token = &tokenstore.Config{
-			TTL: 24 * time.Hour,
-		}
 	}
 
 	return
@@ -341,7 +334,7 @@ func main() {
 	routesCfg.Session = session.New(limits.Config)
 	routesCfg.User = u
 	routesCfg.CodeStore = codestore.New()
-	routesCfg.TokenStore = tokenstore.New(*cfg.Token)
+	routesCfg.TokenStore = tokenstore.New()
 	routesCfg.ResetTokens = resettoken.New(passwordResetLinkTTL)
 	r, err := routes.New(routesCfg)
 	if err != nil {
@@ -349,7 +342,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore)
+	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore, routesCfg.TokenStore)
 
 	srv := newServer(newMux(r, pathPrefix, u))
 

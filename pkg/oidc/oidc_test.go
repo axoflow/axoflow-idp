@@ -272,9 +272,13 @@ func TestVerifyToken(t *testing.T) {
 		return token
 	}
 
-	token, err := o.VerifyToken(mint("first"))
+	first := mint("first")
+	token, err := o.VerifyToken(first)
 	if err != nil || token.ID == "" || token.Audience != "app" {
 		t.Fatalf("VerifyToken = %+v, %v; want an id and the audience app", token, err)
+	}
+	if exp := decodeIDToken(t, o, first).Expiration; token.ExpiresAt.Unix() != exp {
+		t.Errorf("ExpiresAt = %d, want the exp %d", token.ExpiresAt.Unix(), exp)
 	}
 	if other, err := o.VerifyToken(mint("second")); err != nil || other.ID == token.ID {
 		t.Errorf("a second token has the id %q (%v), want one of its own", other.ID, err)

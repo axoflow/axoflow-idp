@@ -489,7 +489,8 @@ type Token struct {
 	// ID is a digest of what was signed: the string a client sends has more than one spelling that verifies.
 	ID string
 	// Audience is the client the token was issued to.
-	Audience string
+	Audience  string
+	ExpiresAt time.Time
 }
 
 // VerifyToken identifies a token this provider signed, expired or not.
@@ -500,7 +501,11 @@ func (o *Oidc) VerifyToken(tokenString string) (Token, error) {
 	}
 
 	id := sha256.Sum256(payload)
-	return Token{ID: base64.RawURLEncoding.EncodeToString(id[:]), Audience: claims.Audience}, nil
+	return Token{
+		ID:        base64.RawURLEncoding.EncodeToString(id[:]),
+		Audience:  claims.Audience,
+		ExpiresAt: time.Unix(claims.Expiration, 0),
+	}, nil
 }
 
 func (o *Oidc) GetUserinfoFromToken(tokenString string) (*UserinfoResponse, error) {

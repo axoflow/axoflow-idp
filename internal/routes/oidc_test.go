@@ -419,7 +419,7 @@ func TestOidcToken_PKCE(t *testing.T) {
 
 func TestOidcRevokeBadClientCredentials(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+	r.tokenStore = tokenstore.New()
 
 	form := url.Values{
 		"token":         {"some-token"},
@@ -468,7 +468,7 @@ func userinfoStatus(t *testing.T, r *Routes, token string) int {
 // answered 200 and records nothing.
 func TestOidcRevoke_Ownership(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+	r.tokenStore = tokenstore.New()
 	token, err := r.oidc.GenerateIDToken(user.UserInfo{ID: "bob", Username: "bob"}, "app", "")
 	if err != nil {
 		t.Fatalf("GenerateIDToken: %v", err)
@@ -484,7 +484,7 @@ func TestOidcRevoke_Ownership(t *testing.T) {
 
 func TestOidcRevoke_HoldsForEverySpellingOfTheToken(t *testing.T) {
 	r := newTokenTestRoutes(t)
-	r.tokenStore = tokenstore.New(tokenstore.Config{})
+	r.tokenStore = tokenstore.New()
 	token, err := r.oidc.GenerateIDToken(user.UserInfo{ID: "bob", Username: "bob"}, "app", "")
 	if err != nil {
 		t.Fatalf("GenerateIDToken: %v", err)

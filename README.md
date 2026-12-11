@@ -54,7 +54,8 @@ Every client needs a `clientSecret`; the IdP refuses to start with a client
 that has none. An authorization code is redeemed only by the client it was
 issued to, with the `redirect_uri` it was issued for, and `/revoke` records a
 token only for the client it was issued to. A revoked token is refused at
-`/oidc/userinfo` in every spelling that verifies.
+`/oidc/userinfo` in every spelling that verifies. The revocation is kept in
+memory until the token expires.
 
 PKCE (RFC 7636) is supported with the `S256` method only. A code issued for a
 `code_challenge` is redeemed only with the matching `code_verifier`, and a
@@ -75,7 +76,8 @@ duration string such as `"168h"` (`"7d"` is not one).
 shorten an ID token that is already out: relying parties accept it until it
 expires, so the IdP warns at start when the ID token outlives `absoluteTTL`.
 
-Expired sessions and authorization codes are dropped from memory once an hour.
+Expired sessions and authorization codes, and the revocations of expired
+tokens, are dropped from memory once an hour.
 
 ## Request handling
 

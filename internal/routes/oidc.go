@@ -297,7 +297,7 @@ func (r *Routes) OidcRevoke(res http.ResponseWriter, req *http.Request) {
 		res.WriteHeader(http.StatusOK)
 		return
 	}
-	r.tokenStore.Revoke(token.ID)
+	r.tokenStore.Revoke(token.ID, token.ExpiresAt)
 
 	res.WriteHeader(http.StatusOK)
 }
