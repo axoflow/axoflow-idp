@@ -237,6 +237,31 @@ func TestGenerateIDTokenClaims(t *testing.T) {
 	}
 }
 
+func TestTokenRefusedAtItsExp(t *testing.T) {
+	o := newSignedOidc(t, Config{})
+
+	tests := map[string]struct {
+		ttl      time.Duration
+		accepted bool
+	}{
+		"before its exp": {time.Hour, true},
+		"at its exp":     {0, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			o.idTokenTTL = tt.ttl
+			token, err := o.GenerateIDToken(user.UserInfo{ID: "u1", Username: "alice"}, "app", "")
+			if err != nil {
+				t.Fatalf("GenerateIDToken: %v", err)
+			}
+
+			if _, err := o.GetUserinfoFromToken(token); (err == nil) != tt.accepted {
+				t.Errorf("GetUserinfoFromToken err = %v, want accepted %t", err, tt.accepted)
+			}
+		})
+	}
+}
+
 func TestValidateAuthenticationRequestScope(t *testing.T) {
 	o := newTestOidc(t, []Client{{
 		Id:           "app",
