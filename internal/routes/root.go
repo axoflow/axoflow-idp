@@ -196,6 +196,9 @@ func (r *Routes) Logout(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if userID, err := r.session.Get(session.Value); err == nil {
+		r.revokeRefreshTokens(userID)
+	}
 	r.session.Delete(session.Value)
 	http.SetCookie(res, &http.Cookie{
 		MaxAge: -1,

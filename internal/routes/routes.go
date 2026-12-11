@@ -133,6 +133,10 @@ func New(config Config) (*Routes, error) {
 // signOutEverywhere ends what a user holds once their password has changed.
 func (r *Routes) signOutEverywhere(userID string) {
 	r.session.DeleteUserSessions(userID)
+	r.revokeRefreshTokens(userID)
+}
+
+func (r *Routes) revokeRefreshTokens(userID string) {
 	// a code on its way to /token would otherwise start a family after the revocation
 	r.store.DropRefresh(userID)
 	r.refreshStore.RevokeUser(userID)

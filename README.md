@@ -84,8 +84,9 @@ neither can be `"0"`. A refresh token outlives the session it came from:
 - There is no consent step. Every client is configured by the operator, so a
   client that asks for `offline_access` gets a refresh token through a session
   the user already has, without a prompt.
-- A password change or reset revokes the user's refresh tokens. `/revoke`
-  with a refresh token revokes all the tokens of that sign-in.
+- Signing out, a password change or a password reset revokes all the refresh
+  tokens of the user. `/revoke` with a refresh token revokes the tokens of
+  that sign-in.
 - The tokens are kept in memory: a restart signs everyone out at their next
   refresh.
 

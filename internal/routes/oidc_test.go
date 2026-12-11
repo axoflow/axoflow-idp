@@ -560,6 +560,23 @@ func TestOidcToken_RefreshGrantRefused(t *testing.T) {
 	}
 }
 
+func TestLogout_RevokesTheRefreshTokens(t *testing.T) {
+	r, cookie := newRefreshTestRoutes(t)
+	_, token := tokens(t, redeemCode(t, r, authorizeCode(t, r, cookie, "openid offline_access")))
+	pending := authorizeCode(t, r, cookie, "openid offline_access")
+
+	req := httptest.NewRequest(http.MethodPost, "/logout", nil)
+	req.AddCookie(cookie)
+	r.Logout(httptest.NewRecorder(), req)
+
+	if rec := refresh(t, r, token); rec.Code != http.StatusBadRequest {
+		t.Errorf("the refresh token outlived the sign-out: status %d", rec.Code)
+	}
+	if _, refreshToken := tokens(t, redeemCode(t, r, pending)); refreshToken != "" {
+		t.Error("a code from before the sign-out still got a refresh token")
+	}
+}
+
 func TestOidcRevoke_RefreshToken(t *testing.T) {
 	r, _ := newRefreshTestRoutes(t)
 	token := r.refreshStore.Issue(refreshstore.Grant{UserID: "bob", ClientID: "app"})
