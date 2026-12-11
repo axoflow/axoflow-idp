@@ -17,7 +17,9 @@ package user
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 	"golang.org/x/crypto/argon2"
@@ -90,6 +92,47 @@ func TestVerifyLegacyBase64(t *testing.T) {
 	}
 	if verifies(t, u, "wrong") {
 		t.Error("wrong password should not verify against legacy base64 hash")
+	}
+}
+
+func TestVerifyBcrypt_BusyGateVerifiesNothing(t *testing.T) {
+	hashed, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(SetKDFGate(0, 0, 0))
+
+	if ok, err := verifyPassword(UserInfo{Password: string(hashed)}, "secret"); ok || !errors.Is(err, ErrBusy) {
+		t.Errorf("verifyPassword with the gate shut = %t, %v; want false, ErrBusy", ok, err)
+	}
+}
+
+// A stored value that can never match is refused after a derivation, as a
+// wrong password is: an answer at once tells such an account from a real one.
+func TestVerify_UnmatchableHashCostsADerivation(t *testing.T) {
+	// argon2id over 15 MiB takes far longer; a refusal without one, far less
+	const derivation = 5 * time.Millisecond
+
+	hashed, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]string{
+		"a locked account":               LockedPasswordHash,
+		"an argon2id hash out of bounds": "$argon2id$v=19$m=1048576,t=1,p=1$c29tZXNhbHQ$" + base64.RawStdEncoding.EncodeToString(make([]byte, 32)),
+		"a bcrypt hash cut short":        string(hashed[:30]),
+		"a bcrypt salt bcrypt rejects":   string(hashed[:10]) + "!" + string(hashed[11:]),
+	}
+	for name, stored := range tests {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			if verifies(t, UserInfo{Password: stored}, "secret") {
+				t.Fatal("a value that can never match verified")
+			}
+			if took := time.Since(start); took < derivation {
+				t.Errorf("refused in %v, without a derivation", took)
+			}
+		})
 	}
 }
 
