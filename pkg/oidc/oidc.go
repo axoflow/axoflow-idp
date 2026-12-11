@@ -500,7 +500,8 @@ func (o *Oidc) GetUserinfoFromToken(tokenString string) (*UserinfoResponse, erro
 		return nil, err
 	}
 
-	if time.Now().Unix() > claims.Expiration {
+	// RFC 7519 §4.1.4: exp itself is expired
+	if time.Now().Unix() >= claims.Expiration {
 		return nil, errors.New("token expired")
 	}
 
