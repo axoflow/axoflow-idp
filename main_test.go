@@ -163,7 +163,7 @@ func newTestMuxWithUsers(t *testing.T, baseUrl string, u *user.User) http.Handle
 	cfg.User = u
 	cfg.CodeStore = codestore.New()
 	cfg.TokenStore = tokenstore.New(tokenstore.Config{TTL: time.Hour})
-	cfg.RefreshStore = refreshstore.New()
+	cfg.RefreshStore = refreshstore.New(refreshstore.Config{IdleTTL: time.Hour, AbsoluteTTL: time.Hour})
 	cfg.ResetTokens = resettoken.New(time.Hour)
 	r, err := routes.New(cfg)
 	if err != nil {
@@ -541,5 +541,31 @@ func TestSweep_SweepsUntilTheContextEnds(t *testing.T) {
 
 	if !swept {
 		t.Error("the store was not swept")
+	}
+}
+
+func TestRefreshLimits(t *testing.T) {
+	const day = 24 * time.Hour
+
+	tests := []struct {
+		name    string
+		cfg     refreshConfig
+		want    refreshstore.Config
+		wantErr bool
+	}{
+		{"a week unused and thirty days in all by default", refreshConfig{}, refreshstore.Config{IdleTTL: 7 * day, AbsoluteTTL: 30 * day}, false},
+		{"each limit set", refreshConfig{IdleTTL: "1h", AbsoluteTTL: "8h"}, refreshstore.Config{IdleTTL: time.Hour, AbsoluteTTL: 8 * time.Hour}, false},
+		{"zero does not lift a limit", refreshConfig{AbsoluteTTL: "0"}, refreshstore.Config{}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.cfg.limits()
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("limits() err = %v, wantErr %t", err, tt.wantErr)
+			}
+			if err == nil && got != tt.want {
+				t.Errorf("limits() = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }

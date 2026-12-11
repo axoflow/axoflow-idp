@@ -43,8 +43,10 @@ import (
 const passwordResetLinkTTL = time.Hour
 
 const (
-	defaultCookieTTL = 7 * 24 * time.Hour
-	sweepInterval    = time.Hour
+	defaultCookieTTL          = 7 * 24 * time.Hour
+	defaultRefreshIdleTTL     = 7 * 24 * time.Hour
+	defaultRefreshAbsoluteTTL = 30 * 24 * time.Hour
+	sweepInterval             = time.Hour
 )
 
 // sessionConfig holds Go duration strings such as "168h".
@@ -65,7 +67,7 @@ func (c sessionConfig) limits() (sessionLimits, error) {
 		err    error
 	)
 
-	if limits.cookie, err = parseLimit("cookieTTL", c.CookieTTL, defaultCookieTTL); err != nil {
+	if limits.cookie, err = parseLimit("session.cookieTTL", c.CookieTTL, defaultCookieTTL); err != nil {
 		return limits, err
 	}
 	// Max-Age counts whole seconds, and a Max-Age of 0 makes a cookie that lasts until the browser closes
@@ -73,10 +75,10 @@ func (c sessionConfig) limits() (sessionLimits, error) {
 		return limits, fmt.Errorf("session.cookieTTL %q must be at least 1s", c.CookieTTL)
 	}
 
-	if limits.IdleTTL, err = parseLimit("idleTTL", c.IdleTTL, 0); err != nil {
+	if limits.IdleTTL, err = parseLimit("session.idleTTL", c.IdleTTL, 0); err != nil {
 		return limits, err
 	}
-	if limits.AbsoluteTTL, err = parseLimit("absoluteTTL", c.AbsoluteTTL, limits.cookie); err != nil {
+	if limits.AbsoluteTTL, err = parseLimit("session.absoluteTTL", c.AbsoluteTTL, limits.cookie); err != nil {
 		return limits, err
 	}
 
@@ -90,13 +92,40 @@ func parseLimit(name, value string, fallback time.Duration) (time.Duration, erro
 
 	limit, err := time.ParseDuration(value)
 	if err != nil {
-		return 0, fmt.Errorf("session.%s: %w", name, err)
+		return 0, fmt.Errorf("%s: %w", name, err)
 	}
 	if limit < 0 {
-		return 0, fmt.Errorf("session.%s %q must not be negative", name, value)
+		return 0, fmt.Errorf("%s %q must not be negative", name, value)
 	}
 
 	return limit, nil
+}
+
+// refreshConfig holds Go duration strings, as sessionConfig does.
+type refreshConfig struct {
+	Enabled     bool   `json:"enabled,omitempty"`
+	IdleTTL     string `json:"idleTTL,omitempty"`
+	AbsoluteTTL string `json:"absoluteTTL,omitempty"`
+}
+
+func (c refreshConfig) limits() (refreshstore.Config, error) {
+	var (
+		limits refreshstore.Config
+		err    error
+	)
+
+	if limits.IdleTTL, err = parseLimit("refreshTokens.idleTTL", c.IdleTTL, defaultRefreshIdleTTL); err != nil {
+		return limits, err
+	}
+	if limits.AbsoluteTTL, err = parseLimit("refreshTokens.absoluteTTL", c.AbsoluteTTL, defaultRefreshAbsoluteTTL); err != nil {
+		return limits, err
+	}
+	// unlike a session limit, 0 does not lift this one: a refresh token always expires
+	if limits.IdleTTL == 0 || limits.AbsoluteTTL == 0 {
+		return limits, errors.New("refreshTokens.idleTTL and refreshTokens.absoluteTTL must be above 0")
+	}
+
+	return limits, nil
 }
 
 // sweep drops what has expired from the in-memory stores: an entry nobody presents again is otherwise kept until a restart.
@@ -126,7 +155,7 @@ type config struct {
 		FilePath          string `json:"filePath,omitempty"`
 		GenerateIfMissing bool   `json:"generateIfMissing,omitempty"`
 	} `json:"signingKey"`
-	RefreshTokens bool `json:"refreshTokens,omitempty"`
+	RefreshTokens refreshConfig `json:"refreshTokens"`
 }
 
 func LoadConfig() (cfg config, err error) {
@@ -312,6 +341,11 @@ func main() {
 		slog.Error("invalid config", "error", err)
 		os.Exit(1)
 	}
+	refreshLimits, err := cfg.RefreshTokens.limits()
+	if err != nil {
+		slog.Error("invalid config", "error", err)
+		os.Exit(1)
+	}
 
 	oidcConfig := oidc.Config{
 		BaseUrl:           cfg.BaseUrl,
@@ -319,7 +353,7 @@ func main() {
 		Keychain:          keychain.New(),
 		SigningKeyPath:    cfg.SigningKey.FilePath,
 		GenerateIfMissing: cfg.SigningKey.GenerateIfMissing,
-		RefreshTokens:     cfg.RefreshTokens,
+		RefreshTokens:     cfg.RefreshTokens.Enabled,
 	}
 	o, err := oidc.New(oidcConfig)
 	if err != nil {
@@ -345,7 +379,7 @@ func main() {
 	routesCfg.User = u
 	routesCfg.CodeStore = codestore.New()
 	routesCfg.TokenStore = tokenstore.New(*cfg.Token)
-	routesCfg.RefreshStore = refreshstore.New()
+	routesCfg.RefreshStore = refreshstore.New(refreshLimits)
 	routesCfg.ResetTokens = resettoken.New(passwordResetLinkTTL)
 	r, err := routes.New(routesCfg)
 	if err != nil {
@@ -353,7 +387,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore)
+	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore, routesCfg.RefreshStore)
 
 	srv := newServer(newMux(r, pathPrefix, u))
 

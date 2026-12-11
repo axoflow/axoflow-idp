@@ -70,7 +70,7 @@ func newTestRoutes(t *testing.T, static bool) *Routes {
 		user:         u,
 		template:     tpl,
 		store:        codestore.New(),
-		refreshStore: refreshstore.New(),
+		refreshStore: refreshstore.New(refreshstore.Config{IdleTTL: time.Hour, AbsoluteTTL: time.Hour}),
 		resetTokens:  resettoken.New(time.Hour),
 		baseURL:      "https://idp.example.com",
 		csrfKey:      generateCSRFKey(),

@@ -20,13 +20,17 @@ import (
 	"time"
 )
 
-const day = 24 * time.Hour
+const (
+	day         = 24 * time.Hour
+	idleTTL     = 7 * day
+	absoluteTTL = 30 * day
+)
 
 var grant = Grant{UserID: "u1", ClientID: "app"}
 
 func newTestStore() (*Store, func(time.Duration)) {
 	now := time.Unix(1_700_000_000, 0)
-	s := New()
+	s := New(Config{IdleTTL: idleTTL, AbsoluteTTL: absoluteTTL})
 	s.now = func() time.Time { return now }
 	return s, func(d time.Duration) { now = now.Add(d) }
 }
@@ -106,7 +110,6 @@ func TestRotate_ReplayedTokenRevokesTheFamily(t *testing.T) {
 	}{
 		{"after the leeway", nil, reuseLeeway + time.Second},
 		{"within the leeway, once its successor was used", []time.Duration{time.Second}, time.Second},
-		{"after the replayed token idled out", []time.Duration{6 * day}, 2 * day},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -136,6 +139,18 @@ func TestRotate_IdleTokenExpires(t *testing.T) {
 
 	if !refused(s, token) {
 		t.Error("an idle token was accepted")
+	}
+}
+
+func TestRotate_LeewayEndsWithTheLiveToken(t *testing.T) {
+	s, advance := newTestStore()
+	s.cfg.IdleTTL = time.Second
+	spent := s.Issue(grant)
+	rotate(t, s, spent)
+	advance(2 * time.Second)
+
+	if !refused(s, spent) {
+		t.Error("a spent token was accepted after the live one had idled out")
 	}
 }
 
@@ -184,20 +199,23 @@ func TestRevokeUser(t *testing.T) {
 	rotate(t, s, others)
 }
 
-func TestIssue_PrunesOnlyDeadFamilies(t *testing.T) {
+func TestCleanUp_DropsOnlyDeadFamilies(t *testing.T) {
 	s, advance := newTestStore()
-	rotate(t, s, s.Issue(grant)) // past its lifetime at the prune
-	advance(absoluteTTL - 2*day)
-	s.Issue(grant) // idled out at the prune
-	live := s.Issue(grant)
+	old := s.Issue(grant) // in use to the end of its lifetime, so only that ends it
+	for range 4 {
+		advance(6 * day)
+		old = rotate(t, s, old)
+	}
+	s.Issue(grant) // never used, so it idles out
 	advance(6 * day)
-	live = rotate(t, s, live) // its spent token has idled out at the prune, the family has not
+	rotate(t, s, old)
+	live := s.Issue(grant)
 	advance(2 * day)
 
-	s.Issue(grant)
+	s.CleanUp()
 
-	if len(s.entries) != 3 {
-		t.Errorf("%d tokens kept, want the live family's two and the new one", len(s.entries))
+	if len(s.families) != 1 {
+		t.Errorf("%d families kept, want the live one", len(s.families))
 	}
 	rotate(t, s, live)
 }

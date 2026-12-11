@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/axoflow/axoflow-idp/internal/codestore"
 	"github.com/axoflow/axoflow-idp/internal/refreshstore"
@@ -255,7 +256,7 @@ func newTokenTestRoutes(t *testing.T) *Routes {
 	return &Routes{
 		oidc:         o,
 		store:        codestore.New(),
-		refreshStore: refreshstore.New(),
+		refreshStore: refreshstore.New(refreshstore.Config{IdleTTL: time.Hour, AbsoluteTTL: time.Hour}),
 	}
 }
 
