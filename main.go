@@ -16,10 +16,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/axoflow/axoflow-idp/internal/certreloader"
 	"github.com/axoflow/axoflow-idp/internal/codestore"
 	"github.com/axoflow/axoflow-idp/internal/resettoken"
 	"github.com/axoflow/axoflow-idp/internal/routes"
@@ -115,12 +118,23 @@ func sweep(ctx context.Context, interval time.Duration, stores ...interface{ Cle
 	}
 }
 
+type serverConfig struct {
+	ListenAddr string    `json:"listenAddr"`
+	TLS        tlsConfig `json:"tls"`
+}
+
+type tlsConfig struct {
+	CertFile string `json:"certFile"`
+	KeyFile  string `json:"keyFile"`
+}
+
 type config struct {
 	BaseUrl    string             `json:"baseUrl"`
 	Clients    []oidc.Client      `json:"clients"`
 	Users      *user.Config       `json:"users,omitempty"`
 	Token      *tokenstore.Config `json:"token,omitempty"`
 	Session    sessionConfig      `json:"session"`
+	Server     serverConfig       `json:"server"`
 	SigningKey struct {
 		FilePath          string `json:"filePath,omitempty"`
 		GenerateIfMissing bool   `json:"generateIfMissing,omitempty"`
@@ -152,6 +166,10 @@ func LoadConfig() (cfg config, err error) {
 		cfg.Token = &tokenstore.Config{
 			TTL: 24 * time.Hour,
 		}
+	}
+
+	if cfg.Server.ListenAddr == "" {
+		cfg.Server.ListenAddr = ":8080"
 	}
 
 	return
@@ -208,6 +226,15 @@ func (c *config) Validate() error {
 
 	if !c.SigningKey.GenerateIfMissing && c.SigningKey.FilePath == "" {
 		return errors.New("signingKey.filePath is required when generateIfMissing is false")
+	}
+
+	if addr := c.Server.ListenAddr; addr != "" {
+		if _, port, err := net.SplitHostPort(addr); err != nil || port == "" {
+			return fmt.Errorf("server.listenAddr %q must be host:port or :port", addr)
+		}
+	}
+	if (c.Server.TLS.CertFile == "") != (c.Server.TLS.KeyFile == "") {
+		return errors.New("server.tls.certFile and server.tls.keyFile must be set together")
 	}
 
 	if c.Users != nil && c.Users.AllowBootstrap {
@@ -351,10 +378,10 @@ func main() {
 
 	go sweep(context.Background(), sweepInterval, routesCfg.Session, routesCfg.CodeStore)
 
-	srv := newServer(newMux(r, pathPrefix, u))
+	srv := newServer(cfg.Server.ListenAddr, newMux(r, pathPrefix, u))
 
-	slog.Info("listening", "addr", srv.Addr)
-	if err := srv.ListenAndServe(); err != nil {
+	slog.Info("listening", "addr", srv.Addr, "tls", cfg.Server.TLS.CertFile != "")
+	if err := serve(srv, cfg.Server.TLS); err != nil {
 		slog.Error("server error", "error", err)
 		os.Exit(1)
 	}
@@ -381,9 +408,9 @@ const maxRequestBytes = 64 << 10
 // newServer is the HTTP server for handler. Without the timeouts a client
 // that sends its request slowly, or never reads the response, holds a
 // connection and its goroutine forever.
-func newServer(handler http.Handler) *http.Server {
+func newServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:              ":8080",
+		Addr:              addr,
 		Handler:           http.MaxBytesHandler(handler, maxRequestBytes),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -391,4 +418,18 @@ func newServer(handler http.Handler) *http.Server {
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    maxRequestBytes,
 	}
+}
+
+func serve(srv *http.Server, cfg tlsConfig) error {
+	if cfg.CertFile == "" {
+		return srv.ListenAndServe()
+	}
+
+	certs, err := certreloader.New(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return err
+	}
+	srv.TLSConfig = &tls.Config{GetCertificate: certs.GetCertificate}
+
+	return srv.ListenAndServeTLS("", "")
 }

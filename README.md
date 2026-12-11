@@ -76,6 +76,31 @@ expires, so the IdP warns at start when the ID token outlives `absoluteTTL`.
 
 Expired sessions and authorization codes are dropped from memory once an hour.
 
+## Listener
+
+The IdP listens on `:8080`, or on `server.listenAddr`. By default it serves
+plain HTTP, for a TLS-terminating reverse proxy in front of it. To encrypt the
+hop from the proxy to the IdP too, set `server.tls` to a PEM certificate and
+key, and the IdP serves HTTPS on the same address:
+
+```json
+"server": {
+    "listenAddr": ":8443",
+    "tls": {
+        "certFile": "/tls/tls.crt",
+        "keyFile": "/tls/tls.key"
+    }
+}
+```
+
+If an intermediate CA signed the certificate, `certFile` must hold the chain:
+the server certificate first, then the intermediates. The certificate only
+secures the proxy-to-IdP hop. `baseUrl` stays the public URL that clients use.
+
+The IdP reloads both files when either changes, so a renewed certificate takes
+effect without a restart. If the new files do not load, the IdP keeps the
+previous certificate and logs a warning.
+
 ## Request handling
 
 - Requests above 64 KiB (headers or body) are refused. The server times out a

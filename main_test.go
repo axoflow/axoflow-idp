@@ -17,6 +17,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -334,9 +336,9 @@ func TestDiscoveryDocumentUnderPrefix(t *testing.T) {
 // memory without bound.
 func TestNewServer(t *testing.T) {
 	t.Run("limits", func(t *testing.T) {
-		srv := newServer(http.NotFoundHandler())
-		if srv.Addr != ":8080" {
-			t.Errorf("Addr = %q, want :8080", srv.Addr)
+		srv := newServer("127.0.0.1:8443", http.NotFoundHandler())
+		if srv.Addr != "127.0.0.1:8443" {
+			t.Errorf("Addr = %q, want the address it was given", srv.Addr)
 		}
 		for _, tc := range []struct {
 			name      string
@@ -365,7 +367,7 @@ func TestNewServer(t *testing.T) {
 			{"at the limit", 64 << 10, true},
 			{"over the limit", 64<<10 + 1, false},
 		} {
-			srv := newServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+			srv := newServer(":8080", http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
 				if err := req.ParseForm(); err != nil {
 					http.Error(res, err.Error(), http.StatusBadRequest)
 				}
@@ -539,5 +541,87 @@ func TestSweep_SweepsUntilTheContextEnds(t *testing.T) {
 
 	if !swept {
 		t.Error("the store was not swept")
+	}
+}
+
+// loadAndValidate writes a minimal config with the given server block, then
+// loads and validates it the way main() does.
+func loadAndValidate(t *testing.T, server map[string]any) (config, error) {
+	t.Helper()
+
+	raw, err := json.Marshal(map[string]any{
+		"baseUrl":    "https://host",
+		"clients":    []map[string]string{{"id": "c", "redirectUri": "https://rp/cb", "clientSecret": "s"}},
+		"signingKey": map[string]any{"generateIfMissing": true},
+		"server":     server,
+	})
+	if err != nil {
+		t.Fatalf("marshal config: %v", err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(cfgPath, raw, 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	t.Setenv("CONFIG", cfgPath)
+
+	cfg, err := LoadConfig()
+	if err != nil {
+		return cfg, err
+	}
+	return cfg, cfg.Validate()
+}
+
+func TestServerConfig(t *testing.T) {
+	tests := map[string]struct {
+		server  map[string]any
+		want    serverConfig
+		wantErr bool
+	}{
+		"the listen address defaults to :8080": {server: map[string]any{}, want: serverConfig{ListenAddr: ":8080"}},
+		"a listenAddr with a port is kept": {
+			server: map[string]any{"listenAddr": "127.0.0.1:8443"}, want: serverConfig{ListenAddr: "127.0.0.1:8443"},
+		},
+		"a listenAddr without a port is rejected":     {server: map[string]any{"listenAddr": "8080"}, wantErr: true},
+		"a listenAddr with an empty port is rejected": {server: map[string]any{"listenAddr": "127.0.0.1:"}, wantErr: true},
+		"a certificate with its key is accepted": {
+			server: map[string]any{"tls": map[string]string{"certFile": "tls.crt", "keyFile": "tls.key"}},
+			want:   serverConfig{ListenAddr: ":8080", TLS: tlsConfig{CertFile: "tls.crt", KeyFile: "tls.key"}},
+		},
+		"a certificate without a key is rejected": {
+			server: map[string]any{"tls": map[string]string{"certFile": "tls.crt"}}, wantErr: true,
+		},
+		"a key without a certificate is rejected": {
+			server: map[string]any{"tls": map[string]string{"keyFile": "tls.key"}}, wantErr: true,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg, err := loadAndValidate(t, tc.server)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("config accepted, want an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("config rejected: %v", err)
+			}
+			if cfg.Server != tc.want {
+				t.Errorf("server config = %+v, want %+v", cfg.Server, tc.want)
+			}
+		})
+	}
+}
+
+func TestServe_RefusesToStartWithoutItsCertificate(t *testing.T) {
+	srv := newServer("127.0.0.1:0", http.NotFoundHandler())
+	// reached only if serve fell back to plain HTTP and is listening
+	defer time.AfterFunc(time.Second, func() { _ = srv.Close() }).Stop()
+	dir := t.TempDir()
+
+	err := serve(srv, tlsConfig{CertFile: filepath.Join(dir, "tls.crt"), KeyFile: filepath.Join(dir, "tls.key")})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("serve = %v, want the missing certificate's error", err)
 	}
 }

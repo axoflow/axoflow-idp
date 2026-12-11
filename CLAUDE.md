@@ -24,7 +24,7 @@ Go version is pinned in `.go-version`.
 ## Running
 
 ```sh
-CONFIG=config.json go run .   # serves on :8080
+CONFIG=config.json go run .   # serves on :8080 (server.listenAddr)
 ```
 
 Templates load from `./templates` (override with `TEMPLATES_DIR`). A minimal
@@ -55,6 +55,7 @@ internal/session/        # in-memory session store
 internal/resettoken/     # single-use password-reset tokens
 internal/codestore/      # OIDC authorization codes
 internal/tokenstore/     # OIDC token revocation list
+internal/certreloader/   # TLS certificate, reloaded when its files change
 pkg/user/                # user database (users.json), password hashing, admin ops
 pkg/oidc/                # OIDC provider, JWKS, signing
 pkg/keychain/            # signing-key storage
