@@ -36,9 +36,6 @@ func TestRegister_InvalidUTF8RoundTrips(t *testing.T) {
 		t.Errorf("0xFF = %v, want the invalid UTF-8 name refused", err)
 	}
 
-	if err := u.SaveUsers(); err != nil {
-		t.Fatalf("SaveUsers: %v", err)
-	}
 	if _, err := New(Config{FilePath: path}); err != nil {
 		t.Fatalf("reload: %v", err)
 	}

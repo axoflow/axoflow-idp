@@ -47,9 +47,6 @@ func TestSeedIsNotReappliedOnUpgrade(t *testing.T) {
 	if err := u.AdminUpdateUserGroups(admin.ID, admin.ID, []string{"admin", "logSearcher"}); err != nil {
 		t.Fatalf("update groups: %v", err)
 	}
-	if err := u.SaveUsers(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 
 	v2 := []UserInfo{
 		{Username: "admin", Password: bcryptHash(t, "changedpass"), Groups: []string{"admin"}},
@@ -139,9 +136,6 @@ func changePassword(t *testing.T, u *User, from, to string) {
 	admin, _ := u.Authenticate("admin", from)
 	if err := u.SetPassword(admin.ID, to); err != nil {
 		t.Fatalf("set password: %v", err)
-	}
-	if err := u.SaveUsers(); err != nil {
-		t.Fatalf("save: %v", err)
 	}
 }
 

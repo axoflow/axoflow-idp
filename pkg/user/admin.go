@@ -76,16 +76,14 @@ func (u *User) AdminDelete(adminID string, targetID string) error {
 		return errors.New("are you trying to delete yourself?")
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	return u.update(func(users []UserInfo) ([]UserInfo, error) {
+		i, ok := indexOf(users, targetID)
+		if !ok {
+			return nil, errors.New("target user not found")
+		}
 
-	i, ok := u.getIndex(targetID)
-	if !ok {
-		return errors.New("target user not found")
-	}
-
-	u.users = slices.Delete(u.users, i, i+1)
-	return nil
+		return slices.Delete(users, i, i+1), nil
+	})
 }
 
 func (u *User) AdminResetPassword(adminID string, targetID string, newPassword string) error {
@@ -113,16 +111,8 @@ func (u *User) AdminResetPassword(adminID string, targetID string, newPassword s
 		return err
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	i, ok := u.getIndex(targetID)
-	if !ok {
-		return errors.New("target user not found") // concurrent deletion
-	}
-
-	u.users[i].Password = newHash
-	return nil
+	// the target can be gone by now: a concurrent deletion
+	return u.updateUser(targetID, errors.New("target user not found"), func(user *UserInfo) { user.Password = newHash })
 }
 
 func (u *User) AdminUpdateUserGroups(adminID string, targetID string, groups []string) error {
@@ -142,16 +132,7 @@ func (u *User) AdminUpdateUserGroups(adminID string, targetID string, groups []s
 		return errors.New("cannot remove the admin group from yourself")
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
-
-	i, ok := u.getIndex(targetID)
-	if !ok {
-		return errors.New("target user not found")
-	}
-
-	u.users[i].Groups = groups
-	return nil
+	return u.updateUser(targetID, errors.New("target user not found"), func(user *UserInfo) { user.Groups = groups })
 }
 
 func (u *User) getAndVerifyAdmin(adminID string) bool {

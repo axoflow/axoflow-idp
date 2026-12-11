@@ -37,10 +37,6 @@ func newStaticStore(t *testing.T) *User {
 	if err := seed.SetPassword("bob", "bobpass1"); err != nil {
 		t.Fatalf("seed password: %v", err)
 	}
-	if err := seed.SaveUsers(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
 	u, err := New(Config{FilePath: path, Static: true, UserAdminGroup: "admins"})
 	if err != nil {
 		t.Fatalf("static New: %v", err)
