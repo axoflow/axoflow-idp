@@ -269,7 +269,6 @@ func (o *Oidc) GetOpenIDProviderMetadata() OpenIDProviderMetadata {
 		UserinfoEndpoint:      o.baseUrl + "/oidc/userinfo",
 		TokenURL:              o.baseUrl + "/token",
 		ResponseTypesSupported: []string{
-			"id_token",
 			"code",
 		},
 		CodeChallengeMethodsSupported: []string{
@@ -347,7 +346,7 @@ func (o *Oidc) ValidateAuthenticationRequest(req AuthenticationRequest) error {
 		return errors.New("invalid_scope")
 	}
 
-	if req.ResponseType != "id_token" && req.ResponseType != "code" {
+	if req.ResponseType != "code" {
 		return errors.New("unsupported_response_type")
 	}
 

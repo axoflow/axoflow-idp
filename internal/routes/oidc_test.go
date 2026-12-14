@@ -138,27 +138,24 @@ func TestOidcAuth_CodeSuccessEncodesState(t *testing.T) {
 	}
 }
 
-func TestOidcAuth_IDTokenSuccessEchoesState(t *testing.T) {
+// The implicit flow put the ID token in the query string of the redirect.
+func TestOidcAuth_ImplicitFlowIsRefused(t *testing.T) {
 	r, cookie := newOidcTestRoutes(t)
-	state := "x y&z"
 
 	rec := authGet(t, r, cookie, url.Values{
 		"scope":         {"openid"},
 		"response_type": {"id_token"},
 		"client_id":     {"app"},
 		"redirect_uri":  {testRedirectURI},
-		"state":         {state},
+		"nonce":         {"n"},
 	})
 
-	if rec.Code != http.StatusFound {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusFound)
-	}
 	q := locationQuery(t, rec)
-	if got := q.Get("state"); got != state {
-		t.Errorf("state = %q, want %q", got, state)
+	if got := q.Get("error"); got != "unsupported_response_type" {
+		t.Errorf("error = %q, want unsupported_response_type (status %d)", got, rec.Code)
 	}
-	if q.Get("id_token") == "" {
-		t.Error("id_token must be present on success")
+	if q.Get("id_token") != "" {
+		t.Error("an ID token was put in the redirect")
 	}
 }
 
