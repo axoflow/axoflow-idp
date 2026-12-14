@@ -120,10 +120,12 @@ func TestValidateAuthenticationRequest(t *testing.T) {
 		t.Error("missing openid scope should be rejected")
 	}
 
-	bad = base
-	bad.ResponseType = "token"
-	if err := o.ValidateAuthenticationRequest(bad); err == nil {
-		t.Error("unsupported response_type should be rejected")
+	for _, responseType := range []string{"token", "id_token"} {
+		bad = base
+		bad.ResponseType = responseType
+		if err := o.ValidateAuthenticationRequest(bad); err == nil {
+			t.Errorf("response_type %q should be rejected", responseType)
+		}
 	}
 
 	bad = base

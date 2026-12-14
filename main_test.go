@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -299,10 +300,11 @@ func TestDiscoveryDocumentUnderPrefix(t *testing.T) {
 	}
 
 	var meta struct {
-		Issuer                string `json:"issuer"`
-		AuthorizationEndpoint string `json:"authorization_endpoint"`
-		TokenEndpoint         string `json:"token_endpoint"`
-		JWKsUri               string `json:"jwks_uri"`
+		Issuer                string   `json:"issuer"`
+		AuthorizationEndpoint string   `json:"authorization_endpoint"`
+		TokenEndpoint         string   `json:"token_endpoint"`
+		JWKsUri               string   `json:"jwks_uri"`
+		ResponseTypes         []string `json:"response_types_supported"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &meta); err != nil {
 		t.Fatalf("unmarshal discovery document: %v", err)
@@ -310,6 +312,9 @@ func TestDiscoveryDocumentUnderPrefix(t *testing.T) {
 
 	if meta.Issuer != baseUrl {
 		t.Errorf("issuer = %q, want %q", meta.Issuer, baseUrl)
+	}
+	if !slices.Equal(meta.ResponseTypes, []string{"code"}) {
+		t.Errorf("response_types_supported = %v, want code alone", meta.ResponseTypes)
 	}
 
 	// Every advertised endpoint must resolve to a registered route.
@@ -411,7 +416,6 @@ func TestResponseHeaders(t *testing.T) {
 	}
 
 	code := url.Values{"scope": {"openid"}, "response_type": {"code"}, "client_id": {"c"}, "redirect_uri": {"https://rp/cb"}}
-	implicit := url.Values{"scope": {"openid"}, "response_type": {"id_token"}, "client_id": {"c"}, "redirect_uri": {"https://rp/cb"}, "nonce": {"n"}}
 	registration := func(confirm string) url.Values {
 		return url.Values{"username": {"carol"}, "email": {"carol@example.com"}, "password": {"carolpass1"}, "password_confirm": {confirm}}
 	}
@@ -439,7 +443,6 @@ func TestResponseHeaders(t *testing.T) {
 		{method: "POST", path: "/idp/set-password", wantNoStore: true},
 		{method: "GET", path: "/idp/oidc/userinfo", wantNoStore: true},
 		{method: "GET", path: "/idp/oidc/auth?" + code.Encode(), authed: true, wantStatus: http.StatusFound, wantNoStore: true},
-		{method: "GET", path: "/idp/oidc/auth?" + implicit.Encode(), authed: true, wantStatus: http.StatusFound, wantNoStore: true},
 		{method: "GET", path: "/idp/oidc/auth?" + code.Encode(), wantStatus: http.StatusOK, wantNoStore: true},
 		{method: "GET", path: "/idp/login", wantNoStore: true},
 		{method: "POST", path: "/idp/login", form: form, wantStatus: http.StatusFound, wantNoStore: true},

@@ -166,15 +166,6 @@ func (r *Routes) OidcAuth(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if authReq.ResponseType == "id_token" {
-		params := url.Values{"id_token": {idToken}}
-		if authReq.State != "" {
-			params.Set("state", authReq.State)
-		}
-		authRedirect(res, req, authReq.RedirectUri, params)
-		return
-	}
-
 	code := r.store.Create(idToken, authReq.ClientID, authReq.RedirectUri, authReq.CodeChallenge)
 	params := url.Values{"code": {code}}
 	if authReq.State != "" {
