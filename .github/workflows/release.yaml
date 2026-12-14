@@ -8,8 +8,13 @@ permissions:
   contents: read
 
 jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yaml
+
   image-build:
     name: Image build
+    needs: checks
     uses: ./.github/workflows/image-build.yaml
     with:
       publish: true
