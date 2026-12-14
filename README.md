@@ -112,6 +112,17 @@ password through its configuration. A password changed in the IdP lasts until
 the next start. Leave the option off when the hash is regenerated at every
 deploy, because every deploy would reset the password. An empty configured hash
 is not applied, and a seed user deleted from the database is not recreated.
+The option needs `users.filePath` and `users.createIfMissing`, and a database
+that is not `users.static`: the IdP does not start with it anywhere else, where
+it would change nothing.
+
+A seed user finds its account by `Username`. An account registered under the
+name of a deleted seed user is therefore given the seed password at the next
+start. Give a seed user an `ID` to rule that out: its password then goes to the
+account with that ID alone, and a start that finds the name on another account
+logs a warning with both IDs. For an account that exists already, use the ID
+it has in `users.json`, once you have checked that it is still the account the
+seed user was meant for.
 
 ```json
 "users": {

@@ -107,7 +107,7 @@ type UserInfo struct {
 type User struct {
 	Config
 	mu     sync.RWMutex // guards users
-	saveMu sync.Mutex   // serializes SaveUsers so concurrent saves never share the temp file
+	saveMu sync.Mutex   // serializes the writers; taken before mu
 	users  []UserInfo
 }
 
@@ -175,17 +175,21 @@ func (u *User) seedUsers() ([]UserInfo, error) {
 // applySeedPasswords sets each seed user's configured password hash on its
 // account.
 func (u *User) applySeedPasswords() error {
-	seed, err := u.seedUsers()
-	if err != nil {
+	if _, err := u.seedUsers(); err != nil {
 		return err
 	}
 
 	changed := false
-	for _, s := range seed {
+	for _, s := range u.Defaults {
 		i := slices.IndexFunc(u.users, func(ui UserInfo) bool { return ui.Username == s.Username })
 		missing := i == -1
 		// An empty hash would lock the account.
 		if missing || s.Password == "" || u.users[i].Password == s.Password {
+			continue
+		}
+		// a seed user with an ID owns that account alone, whoever has its name now
+		if s.ID != "" && s.ID != u.users[i].ID {
+			slog.Warn("seed user's password not applied: the account with its name has another ID", "username", s.Username, "seed_id", s.ID, "account_id", u.users[i].ID)
 			continue
 		}
 
@@ -200,11 +204,11 @@ func (u *User) applySeedPasswords() error {
 	return u.SaveUsers()
 }
 
-func (u *User) getIndex(id string) (int, bool) {
+func indexOf(users []UserInfo, id string) (int, bool) {
 	if id == "" {
 		return -1, false
 	}
-	i := slices.IndexFunc(u.users, func(ui UserInfo) bool {
+	i := slices.IndexFunc(users, func(ui UserInfo) bool {
 		return ui.ID == id
 	})
 	if i == -1 {
@@ -218,7 +222,7 @@ func (u *User) Get(id string) (UserInfo, bool) {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 
-	i, ok := u.getIndex(id)
+	i, ok := indexOf(u.users, id)
 	if !ok {
 		return UserInfo{}, false
 	}
@@ -234,7 +238,7 @@ func (u *User) Register(username string, password string, groups []string, email
 }
 
 // SelfRegister creates a user through the public registration form and returns
-// the new user's ID. It checks RegistrationOpen under the write lock and
+// the new user's ID. It checks RegistrationOpen among the writers and
 // returns ErrRegistrationClosed when the form is closed.
 func (u *User) SelfRegister(username string, password string, groups []string, email string) (string, error) {
 	return u.registerWithPassword(username, password, groups, email, true)
@@ -276,42 +280,48 @@ func (u *User) register(id, username, hashedPassword string, groups []string, em
 		return "", errInvalidUTF8
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
+	firstAdmin := false
+	err := u.update(func(users []UserInfo) ([]UserInfo, error) {
+		// Checked among the writers, so a concurrent burst cannot slip a
+		// second account through the bootstrap window.
+		if selfService && !u.registrationOpen(len(users)) {
+			return nil, ErrRegistrationClosed
+		}
 
-	// Checked under the lock, so a concurrent burst cannot slip a second
-	// account through the bootstrap window.
-	if selfService && !u.registrationOpen() {
-		return "", ErrRegistrationClosed
+		// The first user becomes an admin, so a fresh deployment is manageable
+		// without hand-editing the user file. A memory-only database is empty on
+		// every boot and would re-arm the grant each restart, hence FilePath.
+		firstAdmin = len(users) == 0 && u.UserAdminGroup != "" && u.FilePath != "" && !slices.Contains(groups, u.UserAdminGroup)
+		if firstAdmin {
+			groups = append(slices.Clone(groups), u.UserAdminGroup)
+		}
+
+		if slices.IndexFunc(users, func(u UserInfo) bool {
+			return u.Username == username
+		}) != -1 {
+			return nil, errors.New("username already exists")
+		}
+
+		if email != "" && slices.IndexFunc(users, func(u UserInfo) bool {
+			return u.Email == email
+		}) != -1 {
+			return nil, errors.New("email already registered")
+		}
+
+		return append(users, UserInfo{
+			ID:       id,
+			Username: username,
+			Email:    email,
+			Password: hashedPassword,
+			Groups:   groups,
+		}), nil
+	})
+	if err != nil {
+		return "", err
 	}
-
-	// The first user becomes an admin, so a fresh deployment is manageable
-	// without hand-editing the user file. A memory-only database is empty on
-	// every boot and would re-arm the grant each restart, hence FilePath.
-	if len(u.users) == 0 && u.UserAdminGroup != "" && u.FilePath != "" && !slices.Contains(groups, u.UserAdminGroup) {
-		groups = append(slices.Clone(groups), u.UserAdminGroup)
+	if firstAdmin {
 		slog.Info("first user in an empty database registered as admin", "username", username, "group", u.UserAdminGroup)
 	}
-
-	if slices.IndexFunc(u.users, func(u UserInfo) bool {
-		return u.Username == username
-	}) != -1 {
-		return "", errors.New("username already exists")
-	}
-
-	if email != "" && slices.IndexFunc(u.users, func(u UserInfo) bool {
-		return u.Email == email
-	}) != -1 {
-		return "", errors.New("email already registered")
-	}
-
-	u.users = append(u.users, UserInfo{
-		ID:       id,
-		Username: username,
-		Email:    email,
-		Password: hashedPassword,
-		Groups:   groups,
-	})
 
 	return id, nil
 }
@@ -326,17 +336,17 @@ func (u *User) Count() int {
 
 // RegistrationOpen reports whether the public registration form may create an
 // account: always with SelfRegistration, or with AllowBootstrap while the
-// database is empty. register makes the binding check under the write lock.
+// database is empty. register makes the binding check among the writers.
 func (u *User) RegistrationOpen() bool {
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 
-	return u.registrationOpen()
+	return u.registrationOpen(len(u.users))
 }
 
-// registrationOpen is RegistrationOpen for callers that already hold u.mu.
-func (u *User) registrationOpen() bool {
-	return u.SelfRegistration || (u.AllowBootstrap && len(u.users) == 0)
+// registrationOpen is RegistrationOpen for a database of count users.
+func (u *User) registrationOpen(count int) bool {
+	return u.SelfRegistration || (u.AllowBootstrap && count == 0)
 }
 
 func (u *User) KnownGroups() []string {
@@ -376,14 +386,24 @@ func (u *User) ChangePassword(userID string, oldPassword, newPassword string) er
 		return err
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	i, ok := u.getIndex(userID)
-	if !ok {
-		return errors.New("user not found")
+	return u.update(replacePassword(userID, user.Password, newHash))
+}
+
+// replacePassword stores next for the user whose password is still checked.
+func replacePassword(id, checked, next string) func(users []UserInfo) ([]UserInfo, error) {
+	return func(users []UserInfo) ([]UserInfo, error) {
+		i, ok := indexOf(users, id)
+		if !ok {
+			return nil, errors.New("user not found")
+		}
+		// a reset since the check: the old password that was verified is no longer in force
+		if users[i].Password != checked {
+			return nil, ErrInvalidOldPassword
+		}
+		users[i].Password = next
+
+		return users, nil
 	}
-	u.users[i].Password = newHash
-	return nil
 }
 
 // SetPassword sets a user's password without requiring the current one. It is
@@ -408,14 +428,7 @@ func (u *User) SetPassword(userID, newPassword string) error {
 		return err
 	}
 
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	i, ok := u.getIndex(userID)
-	if !ok {
-		return errors.New("user not found")
-	}
-	u.users[i].Password = newHash
-	return nil
+	return u.updateUser(userID, errors.New("user not found"), func(user *UserInfo) { user.Password = newHash })
 }
 
 // ErrInvalidOldPassword is returned by ChangePassword for a wrong current
@@ -462,49 +475,104 @@ func (u *User) Verify(username, password string) (UserInfo, error) {
 	return user, nil
 }
 
-func (u *User) SaveUsers() error {
-	if u.Static {
-		return ErrReadOnly
-	}
-	if u.FilePath == "" {
-		return nil
-	}
+// ErrPersist is returned for a change that could not be written to the user
+// database. The change is dropped: memory and the file stay as they were.
+var ErrPersist = errors.New("could not save the user database")
 
-	// Serialize saves: the temp file path is shared, so two concurrent saves
-	// must not write it at the same time. Held across marshal+write+rename.
+// update applies change to a copy of the users and publishes the copy once it
+// is in the file. Writers run one at a time, so change sees every earlier one.
+func (u *User) update(change func(users []UserInfo) ([]UserInfo, error)) error {
 	u.saveMu.Lock()
 	defer u.saveMu.Unlock()
 
 	u.mu.RLock()
-	data, err := json.Marshal(u.users)
+	users := slices.Clone(u.users)
 	u.mu.RUnlock()
+
+	users, err := change(users)
+	if err != nil {
+		return err
+	}
+	if err := u.write(users); err != nil {
+		return fmt.Errorf("%w: %w", ErrPersist, err)
+	}
+
+	u.mu.Lock()
+	u.users = users
+	u.mu.Unlock()
+
+	return nil
+}
+
+// updateUser is update for a change to the user with id; missing is returned
+// when there is none.
+func (u *User) updateUser(id string, missing error, change func(user *UserInfo)) error {
+	return u.update(func(users []UserInfo) ([]UserInfo, error) {
+		i, ok := indexOf(users, id)
+		if !ok {
+			return nil, missing
+		}
+		change(&users[i])
+
+		return users, nil
+	})
+}
+
+func (u *User) SaveUsers() error {
+	if u.Static {
+		return ErrReadOnly
+	}
+
+	u.saveMu.Lock()
+	defer u.saveMu.Unlock()
+
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	return u.write(u.users)
+}
+
+// write puts users in the database file. The caller holds saveMu: the temp
+// file path is shared, so two writes must not run at the same time.
+func (u *User) write(users []UserInfo) error {
+	if u.FilePath == "" {
+		return nil
+	}
+
+	data, err := json.Marshal(users)
 	if err != nil {
 		return err
 	}
 
-	file, err := os.Create(u.FilePath + "~")
-	if err != nil {
-		return fmt.Errorf("create temp user file: %w", err)
+	temp := u.FilePath + "~"
+	if err := writePrivate(temp, data); err != nil {
+		return fmt.Errorf("write temp user file: %w", err)
 	}
-
-	_, err = file.Write(data)
-	if err != nil {
-		if err := file.Close(); err != nil {
-			slog.Error("failed to close user file after write error", "error", err)
-		}
-
-		return fmt.Errorf("write user data: %w", err)
-	}
-
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temp user file: %w", err)
-	}
-
-	if err := os.Rename(u.FilePath+"~", u.FilePath); err != nil {
+	if err := os.Rename(temp, u.FilePath); err != nil {
 		return fmt.Errorf("rename temp user file: %w", err)
 	}
 
 	return nil
+}
+
+// writePrivate writes data for the owner alone and syncs it, so the rename
+// never brings in a file that a power loss left empty.
+func writePrivate(path string, data []byte) error {
+	// a file left by a failed write is replaced, not reused: its mode and whoever holds it open stay behind
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+
+	return errors.Join(err, file.Close())
 }
 
 func (u *User) loadUsersFromFile() error {

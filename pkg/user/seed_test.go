@@ -15,6 +15,7 @@
 package user
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,9 +47,6 @@ func TestSeedIsNotReappliedOnUpgrade(t *testing.T) {
 	}
 	if err := u.AdminUpdateUserGroups(admin.ID, admin.ID, []string{"admin", "logSearcher"}); err != nil {
 		t.Fatalf("update groups: %v", err)
-	}
-	if err := u.SaveUsers(); err != nil {
-		t.Fatalf("save: %v", err)
 	}
 
 	v2 := []UserInfo{
@@ -140,9 +138,6 @@ func changePassword(t *testing.T, u *User, from, to string) {
 	if err := u.SetPassword(admin.ID, to); err != nil {
 		t.Fatalf("set password: %v", err)
 	}
-	if err := u.SaveUsers(); err != nil {
-		t.Fatalf("save: %v", err)
-	}
 }
 
 func TestSeedRejectsInvalidDefaultsWithoutWritingThem(t *testing.T) {
@@ -159,6 +154,45 @@ func TestSeedRejectsInvalidDefaultsWithoutWritingThem(t *testing.T) {
 			}
 			if _, err := os.Stat(path); err == nil {
 				t.Error("invalid seed must not be persisted")
+			}
+		})
+	}
+}
+
+// A seed entry finds its account by name, and the name of a deleted seed user
+// can have gone to another account since.
+func TestUpdateSeedPasswords_ASeedWithAnIDOwnsThatAccountAlone(t *testing.T) {
+	tests := map[string]struct {
+		seedID      string
+		wantApplied bool
+	}{
+		"the ID of the account":             {"admin-1", true},
+		"the ID of an account that is gone": {"admin-0", false},
+		"no ID":                             {"", true},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "users.json")
+			stored, err := json.Marshal([]UserInfo{{ID: "admin-1", Username: "admin", Password: bcryptHash(t, "registered-password")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, stored, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			u, err := New(Config{FilePath: path, CreateIfMissing: true, UpdateSeedPasswords: true, Defaults: []UserInfo{
+				{ID: tt.seedID, Username: "admin", Password: bcryptHash(t, "seed-password")},
+			}})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			if _, applied := u.Authenticate("admin", "seed-password"); applied != tt.wantApplied {
+				t.Errorf("the seed password signs in = %t, want %t", applied, tt.wantApplied)
+			}
+			if _, kept := u.Authenticate("admin", "registered-password"); kept == tt.wantApplied {
+				t.Errorf("the account's own password signs in = %t, want %t", kept, !tt.wantApplied)
 			}
 		})
 	}

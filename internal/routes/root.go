@@ -213,8 +213,8 @@ func (r *Routes) Register(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Picks the page; the binding check is in user.SelfRegister, under the
-	// same lock as the append.
+	// Picks the page; the binding check is in user.SelfRegister, in the
+	// same write as the append.
 	if !r.user.RegistrationOpen() {
 		r.renderError(res, req, http.StatusForbidden, "Registration Closed", "Self registration is disabled.")
 		return
@@ -259,20 +259,20 @@ func (r *Routes) Register(res http.ResponseWriter, req *http.Request) {
 		if r.refuseBusy(res, req, err) {
 			return
 		}
+		if errors.Is(err, user.ErrPersist) {
+			slog.Error("failed to save users", "operation", "self_register", "error", err)
+			res.WriteHeader(http.StatusInternalServerError)
+			if err := r.template.ExecuteTemplate(res, "register.html", struct{ Message string }{Message: "Failed to save changes"}); err != nil {
+				slog.Error("failed to render register template", "error", err)
+			}
+			return
+		}
 		if err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, user.ErrRegistrationClosed) {
 				status = http.StatusForbidden
 			}
 			res.WriteHeader(status)
-			if err := r.template.ExecuteTemplate(res, "register.html", struct{ Message string }{Message: err.Error()}); err != nil {
-				slog.Error("failed to render register template", "error", err)
-			}
-			return
-		}
-
-		if err := r.user.SaveUsers(); err != nil {
-			res.WriteHeader(http.StatusInternalServerError)
 			if err := r.template.ExecuteTemplate(res, "register.html", struct{ Message string }{Message: err.Error()}); err != nil {
 				slog.Error("failed to render register template", "error", err)
 			}

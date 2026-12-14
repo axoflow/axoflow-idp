@@ -16,6 +16,7 @@ package routes
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -127,19 +128,19 @@ func (r *Routes) AdminRegister(res http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		if err := r.user.AdminRegister(admin.ID, username, password, groups, email); err != nil {
+		err := r.user.AdminRegister(admin.ID, username, password, groups, email)
+		if errors.Is(err, user.ErrPersist) {
+			slog.Error("failed to save users", "operation", "register", "admin", admin.Username, "new_user", username, "error", err)
+			res.WriteHeader(http.StatusInternalServerError)
+			r.renderAdminRegister(res, sessionCookie.Value, admin.Username, "Failed to save changes")
+			return
+		}
+		if err != nil {
 			if r.refuseBusy(res, req, err) {
 				return
 			}
 			res.WriteHeader(http.StatusBadRequest)
 			r.renderAdminRegister(res, sessionCookie.Value, admin.Username, err.Error())
-			return
-		}
-
-		if err := r.user.SaveUsers(); err != nil {
-			slog.Error("failed to save users", "operation", "register", "admin", admin.Username, "new_user", username, "error", err)
-			res.WriteHeader(http.StatusInternalServerError)
-			r.renderAdminRegister(res, sessionCookie.Value, admin.Username, "Failed to save changes")
 			return
 		}
 
@@ -175,16 +176,15 @@ func (r *Routes) renderAdminRegister(res http.ResponseWriter, sessionID, adminUs
 // the admin never sees it.
 func (r *Routes) adminRegisterWithResetLink(res http.ResponseWriter, req *http.Request, admin *user.UserInfo, sessionID, username, email string, groups []string) {
 	newID, err := r.user.AdminRegisterLocked(admin.ID, username, groups, email)
-	if err != nil {
-		res.WriteHeader(http.StatusBadRequest)
-		r.renderAdminRegister(res, sessionID, admin.Username, err.Error())
-		return
-	}
-
-	if err := r.user.SaveUsers(); err != nil {
+	if errors.Is(err, user.ErrPersist) {
 		slog.Error("failed to save users", "operation", "register_locked", "admin", admin.Username, "new_user", username, "error", err)
 		res.WriteHeader(http.StatusInternalServerError)
 		r.renderAdminRegister(res, sessionID, admin.Username, "Failed to save changes")
+		return
+	}
+	if err != nil {
+		res.WriteHeader(http.StatusBadRequest)
+		r.renderAdminRegister(res, sessionID, admin.Username, err.Error())
 		return
 	}
 
@@ -231,14 +231,14 @@ func (r *Routes) AdminDeleteUser(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	if err := r.user.AdminDelete(admin.ID, userId); err != nil {
-		r.renderAdminPanel(res, req, admin, "", "", err.Error())
-		return
-	}
-
-	if err := r.user.SaveUsers(); err != nil {
+	err = r.user.AdminDelete(admin.ID, userId)
+	if errors.Is(err, user.ErrPersist) {
 		slog.Error("failed to save users", "operation", "delete", "admin", admin.Username, "target_user_id", userId, "error", err)
 		http.Error(res, "Failed to save changes", http.StatusInternalServerError)
+		return
+	}
+	if err != nil {
+		r.renderAdminPanel(res, req, admin, "", "", err.Error())
 		return
 	}
 
@@ -285,7 +285,13 @@ func (r *Routes) AdminResetPassword(res http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	if err := r.user.AdminResetPassword(admin.ID, userId, newPassword); err != nil {
+	err = r.user.AdminResetPassword(admin.ID, userId, newPassword)
+	if errors.Is(err, user.ErrPersist) {
+		slog.Error("failed to save users", "operation", "reset_password", "admin", admin.Username, "target_user_id", userId, "error", err)
+		http.Error(res, "Failed to save changes", http.StatusInternalServerError)
+		return
+	}
+	if err != nil {
 		if r.refuseBusy(res, req, err) {
 			return
 		}
@@ -294,12 +300,6 @@ func (r *Routes) AdminResetPassword(res http.ResponseWriter, req *http.Request) 
 			return
 		}
 		r.renderAdminPanel(res, req, admin, "", "", err.Error())
-		return
-	}
-
-	if err := r.user.SaveUsers(); err != nil {
-		slog.Error("failed to save users", "operation", "reset_password", "admin", admin.Username, "target_user_id", userId, "error", err)
-		http.Error(res, "Failed to save changes", http.StatusInternalServerError)
 		return
 	}
 
@@ -345,18 +345,18 @@ func (r *Routes) AdminUpdateUserGroups(res http.ResponseWriter, req *http.Reques
 	}
 
 	groups := req.Form["groups"]
-	if err := r.user.AdminUpdateUserGroups(admin.ID, userId, groups); err != nil {
+	err = r.user.AdminUpdateUserGroups(admin.ID, userId, groups)
+	if errors.Is(err, user.ErrPersist) {
+		slog.Error("failed to save users", "operation", "update_groups", "admin", admin.Username, "target_user_id", userId, "error", err)
+		http.Error(res, "Failed to save changes", http.StatusInternalServerError)
+		return
+	}
+	if err != nil {
 		if wantsInlineError(req) {
 			http.Error(res, err.Error(), http.StatusBadRequest)
 			return
 		}
 		r.renderAdminPanel(res, req, admin, "", "", err.Error())
-		return
-	}
-
-	if err := r.user.SaveUsers(); err != nil {
-		slog.Error("failed to save users", "operation", "update_groups", "admin", admin.Username, "target_user_id", userId, "error", err)
-		http.Error(res, "Failed to save changes", http.StatusInternalServerError)
 		return
 	}
 

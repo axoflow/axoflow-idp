@@ -69,19 +69,18 @@ func (r *Routes) ChangePassword(res http.ResponseWriter, req *http.Request) {
 		if errors.Is(err, user.ErrInvalidOldPassword) {
 			slog.Warn("password change refused: wrong current password", "user_id", u.ID)
 		}
+		if errors.Is(err, user.ErrPersist) {
+			slog.Error("failed to save users after password change", "user_id", u.ID, "error", err)
+			res.WriteHeader(http.StatusInternalServerError)
+			r.renderChangePassword(res, sessionCookie.Value, "Could not save your new password, please try again")
+			return
+		}
 		if err != nil {
 			if r.refuseBusy(res, req, err) {
 				return
 			}
 			res.WriteHeader(http.StatusBadRequest)
 			r.renderChangePassword(res, sessionCookie.Value, err.Error())
-			return
-		}
-
-		if err := r.user.SaveUsers(); err != nil {
-			slog.Error("failed to save users after password change", "user_id", u.ID, "error", err)
-			res.WriteHeader(http.StatusInternalServerError)
-			r.renderChangePassword(res, sessionCookie.Value, "Could not save your new password, please try again")
 			return
 		}
 
@@ -224,7 +223,15 @@ func (r *Routes) SetPassword(res http.ResponseWriter, req *http.Request) {
 			return
 		}
 
-		if err := r.user.SetPassword(userID, newPassword); err != nil {
+		err := r.user.SetPassword(userID, newPassword)
+		// Nothing was written: the link stays usable.
+		if errors.Is(err, user.ErrPersist) {
+			slog.Error("failed to save users after set-password via reset link", "target_user_id", userID, "error", err)
+			res.WriteHeader(http.StatusInternalServerError)
+			r.renderSetPasswordForm(res, token, "Could not save your new password, please try again")
+			return
+		}
+		if err != nil {
 			// Refused before anything was written: the link stays usable.
 			if r.refuseBusy(res, req, err) {
 				return
@@ -238,13 +245,6 @@ func (r *Routes) SetPassword(res http.ResponseWriter, req *http.Request) {
 			}
 			slog.Warn("set password via reset link failed", "target_user_id", userID, "error", err)
 			r.renderSetPasswordInvalid(res)
-			return
-		}
-
-		if err := r.user.SaveUsers(); err != nil {
-			slog.Error("failed to save users after set-password via reset link", "target_user_id", userID, "error", err)
-			res.WriteHeader(http.StatusInternalServerError)
-			r.renderSetPasswordForm(res, token, "Could not save your new password, please try again")
 			return
 		}
 

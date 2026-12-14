@@ -128,6 +128,35 @@ func TestValidateClientSecret(t *testing.T) {
 	}
 }
 
+// The option was ignored without a word where it cannot apply, so a seed
+// password rotated in the configuration left the old one valid.
+func TestValidateUpdateSeedPasswords(t *testing.T) {
+	tests := map[string]struct {
+		users   user.Config
+		wantErr bool
+	}{
+		"a database it can update": {user.Config{FilePath: "users.json", CreateIfMissing: true}, false},
+		"static database":          {user.Config{FilePath: "users.json", CreateIfMissing: true, Static: true}, true},
+		"no createIfMissing":       {user.Config{FilePath: "users.json"}, true},
+		"no file":                  {user.Config{CreateIfMissing: true}, true},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			tc.users.UpdateSeedPasswords = true
+			cfg := config{
+				BaseUrl: "https://host",
+				Clients: []oidc.Client{{Id: "c", RedirectUri: "https://rp/cb", ClientSecret: "s"}},
+				Users:   &tc.users,
+			}
+			cfg.SigningKey.GenerateIfMissing = true
+
+			if err := cfg.Validate(); (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // newTestMux builds the real handler stack — OIDC provider, routes, mux — the
 // same way main() does, so the registered patterns are the ones production
 // serves.
