@@ -170,3 +170,11 @@ func (r *Routes) getUserFromSession(req *http.Request) (*user.UserInfo, error) {
 
 	return &u, nil
 }
+
+// inForce reports whether account still has the password it was verified with.
+func (r *Routes) inForce(account user.UserInfo) func() bool {
+	return func() bool {
+		current, ok := r.user.Get(account.ID)
+		return ok && current.Password == account.Password
+	}
+}

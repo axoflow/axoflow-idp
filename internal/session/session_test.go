@@ -143,3 +143,36 @@ func TestCleanUp_DropsOnlyExpiredSessions(t *testing.T) {
 		t.Errorf("the live session was dropped: %v", err)
 	}
 }
+
+// The check runs with the session in place: a password change that the check
+// misses ends the user's sessions afterwards, and must find this one.
+func TestCreateIf(t *testing.T) {
+	tests := map[string]bool{
+		"the condition holds": true,
+		"the condition fails": false,
+	}
+	for name, holds := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := New(Config{})
+			inPlace := -1
+
+			id, ok := s.CreateIf("alice", func() bool {
+				inPlace = len(s.sessions)
+				return holds
+			})
+
+			if inPlace != 1 {
+				t.Errorf("%d sessions in place at the check, want 1", inPlace)
+			}
+			if ok != holds {
+				t.Fatalf("CreateIf = %t, want %t", ok, holds)
+			}
+			if _, err := s.Get(id); (err == nil) != holds {
+				t.Errorf("the returned session resolves = %t, want %t", err == nil, holds)
+			}
+			if kept := len(s.sessions) == 1; kept != holds {
+				t.Errorf("a session is kept = %t, want %t", kept, holds)
+			}
+		})
+	}
+}

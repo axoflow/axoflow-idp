@@ -62,6 +62,18 @@ func (s *Session) Create(userId string) string {
 	return id
 }
 
+// CreateIf starts a session and keeps it only if still holds. The check runs
+// with the session in place, so whatever ends the user's sessions later finds it.
+func (s *Session) CreateIf(userID string, still func() bool) (string, bool) {
+	id := s.Create(userID)
+	if !still() {
+		s.Delete(id)
+		return "", false
+	}
+
+	return id, true
+}
+
 func (s *Session) Get(sessionId string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

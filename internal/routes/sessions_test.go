@@ -83,3 +83,32 @@ func TestOidcAuth_LoginEndsTheReplacedSession(t *testing.T) {
 		})
 	}
 }
+
+// login keeps a session only while this holds: Verify takes ~100ms, and a reset
+// that lands meanwhile ends only the sessions it finds.
+func TestInForce_FollowsTheStoredPassword(t *testing.T) {
+	tests := map[string]struct {
+		change func(r *Routes) error
+		want   bool
+	}{
+		"nothing changed":         {func(*Routes) error { return nil }, true},
+		"the password was reset":  {func(r *Routes) error { return r.user.SetPassword("bob", "bobpass99") }, false},
+		"the account was deleted": {func(r *Routes) error { return r.user.AdminDelete("admin1", "bob") }, false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRoutes(t, false)
+			checked, ok := r.user.Authenticate("bob", "bobpass1")
+			if !ok {
+				t.Fatal("bob does not sign in")
+			}
+			if err := tt.change(r); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := r.inForce(checked)(); got != tt.want {
+				t.Errorf("the checked password is in force = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
