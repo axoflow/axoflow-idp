@@ -148,3 +148,19 @@ func TestConcurrentAccess(_ *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestRevokeUser(t *testing.T) {
+	s := New(time.Hour)
+	alices, _ := s.Create("alice")
+	bobs, _ := s.Create("bob")
+
+	s.RevokeUser("alice")
+	s.RevokeUser("nobody")
+
+	if _, ok := s.Peek(alices); ok {
+		t.Error("the revoked link still resolves")
+	}
+	if _, ok := s.Peek(bobs); !ok {
+		t.Error("another user's link was revoked")
+	}
+}

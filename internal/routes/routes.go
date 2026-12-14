@@ -170,3 +170,17 @@ func (r *Routes) getUserFromSession(req *http.Request) (*user.UserInfo, error) {
 
 	return &u, nil
 }
+
+// endAccess ends what a user holds from before a password change or a deletion.
+func (r *Routes) endAccess(userID string) {
+	r.session.DeleteUserSessions(userID)
+	r.resetTokens.RevokeUser(userID)
+}
+
+// inForce reports whether account still has the password it was verified with.
+func (r *Routes) inForce(account user.UserInfo) func() bool {
+	return func() bool {
+		current, ok := r.user.Get(account.ID)
+		return ok && current.Password == account.Password
+	}
+}
