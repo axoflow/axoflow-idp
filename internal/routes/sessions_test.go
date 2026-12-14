@@ -112,3 +112,37 @@ func TestInForce_FollowsTheStoredPassword(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountChange_EndsTheUsersResetLink(t *testing.T) {
+	changes := map[string]func(r *Routes) *httptest.ResponseRecorder{
+		"the user changes the password": func(r *Routes) *httptest.ResponseRecorder {
+			cookie, csrf := r.authed("bob")
+			return postForm(r.ChangePassword, "/password", cookie, url.Values{"csrf_token": {csrf}, "current_password": {"bobpass1"}, "new_password": {"bobpass99"}})
+		},
+		"an admin resets the password": func(r *Routes) *httptest.ResponseRecorder {
+			cookie, csrf := r.authed("admin1")
+			return postForm(r.AdminResetPassword, "/admin/users/reset-password", cookie, url.Values{"csrf_token": {csrf}, "user_id": {"bob"}, "new_password": {"bobpass99"}})
+		},
+		"an admin deletes the account": func(r *Routes) *httptest.ResponseRecorder {
+			cookie, csrf := r.authed("admin1")
+			return postForm(r.AdminDeleteUser, "/admin/users/delete", cookie, url.Values{"csrf_token": {csrf}, "user_id": {"bob"}})
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRoutes(t, false)
+			link, err := r.resetTokens.Create("bob")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if rec := change(r); rec.Code >= http.StatusBadRequest {
+				t.Fatalf("status = %d", rec.Code)
+			}
+
+			if _, ok := r.resetTokens.Peek(link); ok {
+				t.Error("a reset link from before the change still works")
+			}
+		})
+	}
+}

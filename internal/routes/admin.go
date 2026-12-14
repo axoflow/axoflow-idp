@@ -242,7 +242,7 @@ func (r *Routes) AdminDeleteUser(res http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	r.session.DeleteUserSessions(userId)
+	r.endAccess(userId)
 
 	slog.Info("admin deleted user", "admin", admin.Username, "deleted_user_id", userId)
 
@@ -307,7 +307,7 @@ func (r *Routes) AdminResetPassword(res http.ResponseWriter, req *http.Request) 
 
 	// Invalidate the target's existing sessions so an admin reset actually locks
 	// out a compromised/departed user (mirrors the reset-link flow).
-	r.session.DeleteUserSessions(userId)
+	r.endAccess(userId)
 
 	slog.Info("admin reset user password", "admin", admin.Username, "target_user_id", userId)
 

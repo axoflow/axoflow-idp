@@ -118,6 +118,15 @@ func (s *Store) Peek(token string) (string, bool) {
 	return e.userID, true
 }
 
+// RevokeUser invalidates the token of userID, if one is outstanding.
+func (s *Store) RevokeUser(userID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.byToken, s.byUser[userID])
+	delete(s.byUser, userID)
+}
+
 func randomToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
