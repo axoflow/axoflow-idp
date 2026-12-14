@@ -523,29 +523,35 @@ func (u *User) write(users []UserInfo) error {
 		return err
 	}
 
-	file, err := os.Create(u.FilePath + "~")
-	if err != nil {
-		return fmt.Errorf("create temp user file: %w", err)
+	temp := u.FilePath + "~"
+	if err := writePrivate(temp, data); err != nil {
+		return fmt.Errorf("write temp user file: %w", err)
 	}
-
-	_, err = file.Write(data)
-	if err != nil {
-		if err := file.Close(); err != nil {
-			slog.Error("failed to close user file after write error", "error", err)
-		}
-
-		return fmt.Errorf("write user data: %w", err)
-	}
-
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close temp user file: %w", err)
-	}
-
-	if err := os.Rename(u.FilePath+"~", u.FilePath); err != nil {
+	if err := os.Rename(temp, u.FilePath); err != nil {
 		return fmt.Errorf("rename temp user file: %w", err)
 	}
 
 	return nil
+}
+
+// writePrivate writes data for the owner alone and syncs it, so the rename
+// never brings in a file that a power loss left empty.
+func writePrivate(path string, data []byte) error {
+	// a file left by a failed write is replaced, not reused: its mode and whoever holds it open stay behind
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+
+	return errors.Join(err, file.Close())
 }
 
 func (u *User) loadUsersFromFile() error {

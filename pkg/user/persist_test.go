@@ -16,9 +16,11 @@ package user
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -104,4 +106,54 @@ func TestBootstrap_StaysOpenWhenTheFirstAccountIsNotSaved(t *testing.T) {
 	if !u.RegistrationOpen() {
 		t.Error("the bootstrap window closed behind an account that was not saved")
 	}
+}
+
+func TestChange_LeavesTheFileToItsOwner(t *testing.T) {
+	tests := map[string]bool{
+		"no temp file":                       false,
+		"a temp file left by a failed write": true,
+	}
+	for name, leftover := range tests {
+		t.Run(name, func(t *testing.T) {
+			u, _ := newStoredUsers(t, Config{})
+			held := leaveTempFile(t, u.FilePath+"~", leftover)
+
+			if err := u.Register("alice", "alicepass1", nil, ""); err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+
+			info, err := os.Stat(u.FilePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := info.Mode().Perm(); got != 0o600 {
+				t.Errorf("users.json has mode %o, want 600", got)
+			}
+			if seen, _ := io.ReadAll(held); len(seen) != 0 {
+				t.Error("the users were written into the file that was left behind")
+			}
+		})
+	}
+}
+
+// leaveTempFile returns what a reader who opened a world-readable leftover holds.
+func leaveTempFile(t *testing.T, path string, leave bool) io.Reader {
+	t.Helper()
+	if !leave {
+		return strings.NewReader("")
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// WriteFile's mode goes through the umask
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+
+	return held
 }
