@@ -89,6 +89,7 @@ func (r *Routes) ChangePassword(res http.ResponseWriter, req *http.Request) {
 		// then issue a fresh session so this browser stays logged in.
 		r.endAccess(u.ID)
 		r.setSessionCookie(res, r.session.Create(u.ID))
+		r.rememberDevice(res, u.ID)
 
 		slog.Info("user changed password", "user_id", u.ID, "username", u.Username)
 		http.Redirect(res, req, r.url("/?flash=password"), http.StatusSeeOther)
@@ -257,6 +258,7 @@ func (r *Routes) SetPassword(res http.ResponseWriter, req *http.Request) {
 			slog.Warn("reset token already consumed by a concurrent request", "target_user_id", userID)
 		}
 		r.endAccess(userID)
+		r.rememberDevice(res, userID)
 
 		slog.Info("password set via reset link", "target_user_id", userID)
 		http.Redirect(res, req, r.url("/login?flash=password_reset"), http.StatusSeeOther)

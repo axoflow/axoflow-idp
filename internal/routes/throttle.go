@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/axoflow/axoflow-idp/pkg/user"
 )
 
 const (
@@ -95,24 +97,37 @@ func setRetryAfter(res http.ResponseWriter, wait time.Duration) {
 	res.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
 }
 
-// deviceToken marks a browser that signed in as username, so its sign-ins
+// deviceToken marks a browser that signed in as account, so its sign-ins
 // skip the limiter and nobody else can keep the owner out by using up the
-// attempts. It is valid until the signing key changes.
-func (r *Routes) deviceToken(username string) string {
+// attempts. It is valid until the signing key or the password changes: a
+// password changed against whoever held the old one takes the mark away.
+func (r *Routes) deviceToken(account user.UserInfo) string {
 	mac := hmac.New(sha256.New, r.deviceKey)
-	mac.Write([]byte("device\x00" + username))
+	mac.Write([]byte("device\x00" + account.ID + "\x00" + account.Password))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func (r *Routes) knownDevice(req *http.Request, username string) bool {
 	c, err := req.Cookie("device")
-	return err == nil && hmac.Equal([]byte(c.Value), []byte(r.deviceToken(username)))
+	if err != nil {
+		return false
+	}
+	// compared for an unknown username too, so the answer takes as long either way
+	account, _ := r.user.Find(username)
+	return hmac.Equal([]byte(c.Value), []byte(r.deviceToken(account)))
 }
 
-func (r *Routes) setDeviceCookie(res http.ResponseWriter, username string) {
+// rememberDevice marks the browser that set the user's password: the mark it held names the old one.
+func (r *Routes) rememberDevice(res http.ResponseWriter, userID string) {
+	if account, ok := r.user.Get(userID); ok {
+		r.setDeviceCookie(res, account)
+	}
+}
+
+func (r *Routes) setDeviceCookie(res http.ResponseWriter, account user.UserInfo) {
 	http.SetCookie(res, &http.Cookie{
 		Name:     "device",
-		Value:    r.deviceToken(username),
+		Value:    r.deviceToken(account),
 		MaxAge:   int((365 * 24 * time.Hour).Seconds()),
 		Path:     r.url("/"),
 		HttpOnly: true,

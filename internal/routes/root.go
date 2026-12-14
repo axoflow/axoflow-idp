@@ -163,7 +163,7 @@ func (r *Routes) login(res http.ResponseWriter, req *http.Request) *user.UserInf
 	for _, replaced := range req.CookiesNamed("session") {
 		r.session.Delete(replaced.Value)
 	}
-	r.setDeviceCookie(res, username)
+	r.setDeviceCookie(res, account)
 	r.setSessionCookie(res, id)
 	return &account
 }

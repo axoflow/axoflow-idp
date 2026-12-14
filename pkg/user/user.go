@@ -226,6 +226,19 @@ func (u *User) Get(id string) (UserInfo, bool) {
 	return u.users[i], true
 }
 
+// Find returns the user named username.
+func (u *User) Find(username string) (UserInfo, bool) {
+	u.mu.RLock()
+	defer u.mu.RUnlock()
+
+	i := slices.IndexFunc(u.users, func(u UserInfo) bool { return u.Username == username })
+	if i == -1 {
+		return UserInfo{}, false
+	}
+
+	return u.users[i], true
+}
+
 // Register creates a user for an already-authorized caller (the admin paths);
 // it does not consult RegistrationOpen.
 func (u *User) Register(username string, password string, groups []string, email string) error {

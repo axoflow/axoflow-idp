@@ -146,3 +146,67 @@ func TestAccountChange_EndsTheUsersResetLink(t *testing.T) {
 		})
 	}
 }
+
+func deviceCookieOf(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "device" {
+			return c
+		}
+	}
+	return nil
+}
+
+// The device cookie lifts the sign-in limit for its browser, and used to do so
+// for whoever held one after the password had been changed against them.
+func TestLogin_DeviceFromBeforeAPasswordChangeIsLimited(t *testing.T) {
+	r := newTestRoutes(t, false)
+	login := func(device *http.Cookie) *httptest.ResponseRecorder {
+		return postForm(r.Login, "/login", device, url.Values{"username": {"bob"}, "password": {"bobpass1"}})
+	}
+	device := deviceCookieOf(login(nil))
+	if device == nil {
+		t.Fatal("no device cookie after a sign-in")
+	}
+	if err := r.user.SetPassword("bob", "bobpass99"); err != nil {
+		t.Fatal(err)
+	}
+
+	for range attemptBurst {
+		login(device)
+	}
+
+	if rec := login(device); rec.Code != http.StatusUnauthorized || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("a guess from a browser known before the password change = %d Retry-After %q, want 401 and a wait", rec.Code, rec.Header().Get("Retry-After"))
+	}
+}
+
+// Without a new cookie the owner would wait behind whoever uses up the attempts.
+func TestSettingAPassword_KeepsItsBrowserKnown(t *testing.T) {
+	sets := map[string]func(r *Routes) *httptest.ResponseRecorder{
+		"a password change": func(r *Routes) *httptest.ResponseRecorder {
+			cookie, csrf := r.authed("bob")
+			return postForm(r.ChangePassword, "/password", cookie, url.Values{"csrf_token": {csrf}, "current_password": {"bobpass1"}, "new_password": {"bobpass99"}})
+		},
+		"a reset link": func(r *Routes) *httptest.ResponseRecorder {
+			link, _ := r.resetTokens.Create("bob")
+			return postForm(r.SetPassword, "/set-password", nil, url.Values{"token": {link}, "new_password": {"bobpass99"}})
+		},
+	}
+	for name, set := range sets {
+		t.Run(name, func(t *testing.T) {
+			r := newTestRoutes(t, false)
+
+			rec := set(r)
+
+			device := deviceCookieOf(rec)
+			if device == nil {
+				t.Fatalf("no device cookie (status %d)", rec.Code)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/login", nil)
+			req.AddCookie(device)
+			if !r.knownDevice(req, "bob") {
+				t.Error("the browser that set the password is no longer known")
+			}
+		})
+	}
+}
