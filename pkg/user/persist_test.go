@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // newStoredUsers returns a user database in a file, and a function that makes
@@ -156,4 +157,33 @@ func leaveTempFile(t *testing.T, path string, leave bool) io.Reader {
 	t.Cleanup(func() { _ = held.Close() })
 
 	return held
+}
+
+// The check of the old password takes ~100ms, and a reset can land before the
+// new one is stored.
+func TestChangePassword_RefusedOnceAResetHasOvertakenIt(t *testing.T) {
+	defer SetKDFGate(1, 1, 10*time.Second)()
+	u, _ := newStoredUsers(t, Config{})
+	alice := UserInfo{ID: "alice", Username: "alice", Password: cheapHash("alice", "alicepass1")}
+	if err := u.update(func(users []UserInfo) ([]UserInfo, error) { return append(users, alice), nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	release := holdSlot(t)
+	changed := make(chan error, 1)
+	go func() { changed <- u.ChangePassword("alice", "alicepass1", "alicepass2") }()
+	waitFor(t, "the change to wait for its check", func() bool { return len(kdf.waiters) == 1 })
+
+	reset := cheapHash("alice", "resetpass1")
+	if err := u.updateUser("alice", errors.New("no alice"), func(user *UserInfo) { user.Password = reset }); err != nil {
+		t.Fatal(err)
+	}
+	release()
+
+	if err := <-changed; !errors.Is(err, ErrInvalidOldPassword) {
+		t.Errorf("a change that a reset overtook = %v, want ErrInvalidOldPassword", err)
+	}
+	if after, _ := u.Get("alice"); after.Password != reset {
+		t.Error("the change replaced the password of the reset")
+	}
 }

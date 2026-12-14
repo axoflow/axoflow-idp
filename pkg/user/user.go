@@ -382,7 +382,24 @@ func (u *User) ChangePassword(userID string, oldPassword, newPassword string) er
 		return err
 	}
 
-	return u.updateUser(userID, errors.New("user not found"), func(user *UserInfo) { user.Password = newHash })
+	return u.update(replacePassword(userID, user.Password, newHash))
+}
+
+// replacePassword stores next for the user whose password is still checked.
+func replacePassword(id, checked, next string) func(users []UserInfo) ([]UserInfo, error) {
+	return func(users []UserInfo) ([]UserInfo, error) {
+		i, ok := indexOf(users, id)
+		if !ok {
+			return nil, errors.New("user not found")
+		}
+		// a reset since the check: the old password that was verified is no longer in force
+		if users[i].Password != checked {
+			return nil, ErrInvalidOldPassword
+		}
+		users[i].Password = next
+
+		return users, nil
+	}
 }
 
 // SetPassword sets a user's password without requiring the current one. It is
