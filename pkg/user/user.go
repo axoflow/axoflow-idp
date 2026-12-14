@@ -175,17 +175,21 @@ func (u *User) seedUsers() ([]UserInfo, error) {
 // applySeedPasswords sets each seed user's configured password hash on its
 // account.
 func (u *User) applySeedPasswords() error {
-	seed, err := u.seedUsers()
-	if err != nil {
+	if _, err := u.seedUsers(); err != nil {
 		return err
 	}
 
 	changed := false
-	for _, s := range seed {
+	for _, s := range u.Defaults {
 		i := slices.IndexFunc(u.users, func(ui UserInfo) bool { return ui.Username == s.Username })
 		missing := i == -1
 		// An empty hash would lock the account.
 		if missing || s.Password == "" || u.users[i].Password == s.Password {
+			continue
+		}
+		// a seed user with an ID owns that account alone, whoever has its name now
+		if s.ID != "" && s.ID != u.users[i].ID {
+			slog.Warn("seed user's password not applied: the account with its name has another ID", "username", s.Username, "seed_id", s.ID, "account_id", u.users[i].ID)
 			continue
 		}
 
