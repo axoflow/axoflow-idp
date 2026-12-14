@@ -210,6 +210,10 @@ func (c *config) Validate() error {
 		return errors.New("signingKey.filePath is required when generateIfMissing is false")
 	}
 
+	if c.Users != nil && c.Users.UpdateSeedPasswords && (c.Users.Static || c.Users.FilePath == "" || !c.Users.CreateIfMissing) {
+		return errors.New("users.updateSeedPasswords requires users.filePath and users.createIfMissing, and cannot be combined with users.static: it would change nothing")
+	}
+
 	if c.Users != nil && c.Users.AllowBootstrap {
 		if c.Users.Static {
 			return errors.New("users.allowBootstrap cannot be combined with users.static (read-only database)")
