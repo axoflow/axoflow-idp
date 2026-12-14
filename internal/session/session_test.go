@@ -176,3 +176,33 @@ func TestCreateIf(t *testing.T) {
 		})
 	}
 }
+
+func TestCreate_BoundsTheSessionsOfAUser(t *testing.T) {
+	s := New(Config{})
+	now := time.Unix(1_700_000_000, 0)
+	s.now = func() time.Time {
+		now = now.Add(time.Second)
+		return now
+	}
+
+	first := s.Create("alice")
+	second := s.Create("alice")
+	for range maxPerUser - 2 {
+		s.Create("alice")
+	}
+	bobs := s.Create("bob")
+	if _, err := s.Get(first); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+
+	latest := s.Create("alice")
+
+	if _, err := s.Get(second); err == nil {
+		t.Error("the least recently used session was not ended")
+	}
+	for name, id := range map[string]string{"the session used last": first, "the new session": latest, "another user's session": bobs} {
+		if _, err := s.Get(id); err != nil {
+			t.Errorf("%s was ended", name)
+		}
+	}
+}

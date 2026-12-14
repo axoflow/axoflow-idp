@@ -29,6 +29,9 @@ type Config struct {
 	AbsoluteTTL time.Duration
 }
 
+// maxPerUser bounds what one user holds: sign-ins in a loop would otherwise grow the store until they expire.
+const maxPerUser = 50
+
 type session struct {
 	userID    string
 	createdAt time.Time
@@ -57,9 +60,28 @@ func (s *Session) Create(userId string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	s.makeRoom(userId)
 	s.sessions[id] = session{userID: userId, createdAt: now, lastSeen: now}
 
 	return id
+}
+
+// makeRoom ends the least recently used session of a user who holds maxPerUser.
+func (s *Session) makeRoom(userID string) {
+	held, oldest := 0, ""
+	for id, ses := range s.sessions {
+		if ses.userID != userID {
+			continue
+		}
+		held++
+		if oldest == "" || ses.lastSeen.Before(s.sessions[oldest].lastSeen) {
+			oldest = id
+		}
+	}
+
+	if held >= maxPerUser {
+		delete(s.sessions, oldest)
+	}
 }
 
 // CreateIf starts a session and keeps it only if still holds. The check runs
