@@ -9,107 +9,13 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: '.go-version'
-          cache-dependency-path: go.sum
-
-      - name: Install just
-        uses: extractions/setup-just@v3
-
-      - name: Test
-        if: github.event_name == 'pull_request'
-        run: just test
-
-      - name: Race tests
-        if: github.event_name != 'pull_request'
-        run: just test-race
-
-  e2e:
-    name: E2E
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: '.go-version'
-          cache-dependency-path: go.sum
-
-      - name: Install just
-        uses: extractions/setup-just@v3
-
-      - name: E2E tests
-        run: just test-e2e
-
-  lint:
-    name: Lint
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: '.go-version'
-          cache-dependency-path: go.sum
-
-      - name: Install just
-        uses: extractions/setup-just@v3
-
-      - name: Lint
-        run: just lint-go
-
-  license-check:
-    name: License check
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: '.go-version'
-          cache-dependency-path: go.sum
-
-      - name: Install just
-        uses: extractions/setup-just@v3
-
-      - name: Cache licenses
-        uses: actions/cache@v4
-        with:
-          key: licensei-cache-${{ hashFiles('go.sum') }}
-          path: ".licensei.cache"
-          restore-keys: licensei-cache
-
-      - name: Download license information for dependencies
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: just license-cache
-
-      - name: Check licenses
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: just license-check
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yaml
 
   image-build:
     name: Image build
+    needs: checks
     uses: ./.github/workflows/image-build.yaml
     with:
       publish: ${{ github.event_name == 'push' }}
